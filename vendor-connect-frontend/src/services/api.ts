@@ -1,0 +1,84 @@
+import type { LoginResponse } from '../types/auth'
+
+let accessToken: string | null = null
+let refreshInFlight: Promise<LoginResponse> | null = null
+
+export function getAccessToken(): string | null {
+  return accessToken
+}
+
+export function setAccessToken(token: string | null): void {
+  accessToken = token
+}
+
+function parseJsonSafely(text: string): unknown {
+  if (!text) return null
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return null
+  }
+}
+
+async function executeFetch(path: string, init: RequestInit): Promise<Response> {
+  const headers = new Headers(init.headers)
+  if (!headers.has('Content-Type') && init.body && !(init.body instanceof FormData)) {
+    headers.set('Content-Type', 'application/json')
+  }
+  if (accessToken) {
+    headers.set('Authorization', `Bearer ${accessToken}`)
+  }
+
+  return fetch(path, {
+    ...init,
+    headers,
+    credentials: 'include',
+  })
+}
+
+export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response = await executeFetch(path, init)
+
+  const isAuthEndpoint =
+    path.startsWith('/api/auth/login') ||
+    path.startsWith('/api/auth/refresh') ||
+    path.startsWith('/api/auth/logout')
+
+  if (response.status === 401 && !isAuthEndpoint) {
+    try {
+      await refreshSession()
+      response = await executeFetch(path, init)
+    } catch {
+      setAccessToken(null)
+    }
+  }
+
+  const text = await response.text()
+  const data = parseJsonSafely(text)
+
+  if (!response.ok) {
+    const message =
+      data && typeof data === 'object' && 'message' in data && typeof data.message === 'string'
+        ? data.message
+        : `Request failed with HTTP ${response.status}`
+    throw new Error(message)
+  }
+
+  return data as T
+}
+
+export async function refreshSession(): Promise<LoginResponse> {
+  if (!refreshInFlight) {
+    refreshInFlight = apiRequest<LoginResponse>('/api/auth/refresh', {
+      method: 'POST',
+    })
+      .then((res) => {
+        setAccessToken(res.accessToken)
+        return res
+      })
+      .finally(() => {
+        refreshInFlight = null
+      })
+  }
+  return refreshInFlight
+}
