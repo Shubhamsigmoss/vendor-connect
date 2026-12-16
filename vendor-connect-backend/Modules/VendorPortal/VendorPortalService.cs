@@ -243,64 +243,39 @@ public sealed class VendorPortalService(IConfiguration configuration)
     {
         await using var conn = new SqlConnection(ConnectionString);
         await conn.OpenAsync(ct);
-        return await SyncVendorFromErpInternalAsync(conn, vendorId, ct);
+        return await SyncPaymentsFromErpInternalAsync(conn, vendorId, ct);
     }
 
-    private async Task EnsureSyncedIfEmptyAsync(SqlConnection conn, int vendorId, CancellationToken ct)
-    {
-        await using var chk = new SqlCommand(
-            "SELECT COUNT(1) FROM dbo.VC_Vendor_Invoices WHERE VendorId = @VendorId;", conn);
-        chk.Parameters.AddWithValue("@VendorId", vendorId);
-        var count = Convert.ToInt32(await chk.ExecuteScalarAsync(ct));
-        if (count == 0)
-        {
-            await SyncVendorFromErpInternalAsync(conn, vendorId, ct);
-        }
-    }
-
-    private static async Task<VendorSyncResultDto> SyncVendorFromErpInternalAsync(
+    private static async Task<VendorSyncResultDto> SyncPaymentsFromErpInternalAsync(
         SqlConnection conn,
         int vendorId,
         CancellationToken ct)
     {
-        int syncedInvoices = 0;
-        int syncedItems = 0;
         int syncedPayments = 0;
 
         const string erpSql = """
             SELECT
                 pv.Purchase_Voucher_ID,
                 ISNULL(pv.Voucher_No, CONCAT('PV-', pv.Purchase_Voucher_ID)) AS Voucher_No,
-                pv.Purchase_Date,
-                pv.Invoice_Date,
                 pv.Outlet_ID,
                 ISNULL(o.Outlet_Name, CASE WHEN pv.Outlet_ID IS NULL THEN '-' ELSE CONCAT('Outlet #', pv.Outlet_ID) END) AS Outlet_Name,
-                pv.PO_ID,
-                ISNULL(pv.Invoice_Value, 0) AS Invoice_Value,
                 ISNULL(pv.Total_Price, ISNULL(pv.Invoice_Value, 0)) AS Total_Price,
-                ISNULL(pv.Head_Verified, 0) AS Head_Verified,
-                ISNULL(pv.isReturn, 0) AS IsReturn,
-                pv.Verified_By,
-                pv.Verified_DateTime,
-                pv.Remarks,
-                pv.File1_URL,
                 ISNULL(pv.InvoiceReceipt_value, 0) AS PaidAmount,
-                pv.CreatedBy,
+                pv.Remarks,
                 pv.CreatedAt,
                 pv.ModifiedBy,
                 pv.ModifiedAt
             FROM dbo.K_Purchase_Vouchers pv
             LEFT JOIN dbo.Outlets o ON o.Outlet_ID = pv.Outlet_ID
             WHERE pv.Vendor_ID = @VendorId
+              AND ISNULL(pv.InvoiceReceipt_value, 0) > 0
             ORDER BY pv.Purchase_Voucher_ID;
             """;
 
         var vouchers = new List<(
-            long VoucherId, string VoucherNo, DateTime? PurchaseDate, string? InvoiceDate,
-            int? OutletId, string OutletName, int? PoId, decimal InvoiceValue, decimal TotalPrice,
-            int HeadVerified, int IsReturn, string? VerifiedBy, DateTime? VerifiedDateTime,
-            string? Remarks, string? FileUrl, decimal ErpPaid, string? CreatedBy, DateTime? CreatedAt,
-            string? ModifiedBy, DateTime? ModifiedAt)>();
+            long VoucherId, string VoucherNo, int? OutletId, string OutletName,
+            decimal TotalPrice, decimal ErpPaid, string? Remarks,
+            DateTime? CreatedAt, string? ModifiedBy, DateTime? ModifiedAt)>();
 
         await using (var cmd = new SqlCommand(erpSql, conn))
         {
@@ -311,185 +286,67 @@ public sealed class VendorPortalService(IConfiguration configuration)
                 vouchers.Add((
                     r.GetInt64(0),
                     r.GetString(1),
-                    r.IsDBNull(2) ? null : r.GetDateTime(2),
-                    r.IsDBNull(3) ? null : r.GetString(3),
-                    r.IsDBNull(4) ? null : r.GetInt32(4),
-                    r.GetString(5),
-                    r.IsDBNull(6) ? null : r.GetInt32(6),
-                    Convert.ToDecimal(r.GetValue(7)),
-                    Convert.ToDecimal(r.GetValue(8)),
-                    r.GetInt32(9),
-                    r.GetInt32(10),
-                    r.IsDBNull(11) ? null : r.GetString(11),
-                    r.IsDBNull(12) ? null : r.GetDateTime(12),
-                    r.IsDBNull(13) ? null : r.GetString(13),
-                    r.IsDBNull(14) ? null : r.GetString(14),
-                    Convert.ToDecimal(r.GetValue(15)),
-                    r.IsDBNull(16) ? null : r.GetString(16),
-                    r.IsDBNull(17) ? null : r.GetDateTime(17),
-                    r.IsDBNull(18) ? null : r.GetString(18),
-                    r.IsDBNull(19) ? null : r.GetDateTime(19)));
+                    r.IsDBNull(2) ? null : r.GetInt32(2),
+                    r.GetString(3),
+                    Convert.ToDecimal(r.GetValue(4)),
+                    Convert.ToDecimal(r.GetValue(5)),
+                    r.IsDBNull(6) ? null : r.GetString(6),
+                    r.IsDBNull(7) ? null : r.GetDateTime(7),
+                    r.IsDBNull(8) ? null : r.GetString(8),
+                    r.IsDBNull(9) ? null : r.GetDateTime(9)));
             }
         }
 
         foreach (var v in vouchers)
         {
-            long? existingInvoiceId = null;
-            await using (var findCmd = new SqlCommand(
-                "SELECT TOP 1 InvoiceId FROM dbo.VC_Vendor_Invoices WHERE PurchaseVoucherId = @VoucherId;", conn))
+            decimal ledgerPaid = 0m;
+            await using (var sumCmd = new SqlCommand(
+                "SELECT ISNULL(SUM(PaidAmount), 0) FROM dbo.VC_Vendor_Payments WHERE PurchaseVoucherId = @VoucherId AND VendorId = @VendorId;",
+                conn))
             {
-                findCmd.Parameters.AddWithValue("@VoucherId", v.VoucherId);
-                var obj = await findCmd.ExecuteScalarAsync(ct);
-                if (obj is not null && obj != DBNull.Value)
-                    existingInvoiceId = Convert.ToInt64(obj);
+                sumCmd.Parameters.AddWithValue("@VoucherId", v.VoucherId);
+                sumCmd.Parameters.AddWithValue("@VendorId", vendorId);
+                ledgerPaid = Convert.ToDecimal(await sumCmd.ExecuteScalarAsync(ct));
             }
 
-            if (existingInvoiceId is null)
+            var diff = v.ErpPaid - ledgerPaid;
+            if (diff > 0.009m)
             {
-                const string insertVcInvSql = """
-                    INSERT INTO dbo.VC_Vendor_Invoices
+                var payType = DeterminePaymentType(v.TotalPrice, v.ErpPaid);
+                const string insPaySql = """
+                    INSERT INTO dbo.VC_Vendor_Payments
                     (
-                        PurchaseVoucherId, VendorId, VoucherNo, PurchaseDate, InvoiceDate,
-                        OutletId, OutletName, PoId, InvoiceValue, TotalPrice,
-                        HeadVerified, IsReturn, VerifiedBy, VerifiedDateTime, Remarks,
-                        FileUrl, SourceSystem, CreatedBy, CreatedAtUtc, LastSyncedAtUtc
+                        PurchaseVoucherId, VendorId, BrandId, BrandName,
+                        VoucherNo, OutletId, OutletName, InvoiceAmount,
+                        PaidAmount, PaymentType, PaymentSource, ReferenceNo,
+                        PaymentDate, Remarks, SourceSystem, CreatedBy, CreatedAtUtc
                     )
-                    OUTPUT INSERTED.InvoiceId
                     VALUES
                     (
-                        @VoucherId, @VendorId, @VoucherNo, @PurchaseDate, @InvoiceDate,
-                        @OutletId, @OutletName, @PoId, @InvoiceValue, @TotalPrice,
-                        @HeadVerified, @IsReturn, @VerifiedBy, @VerifiedDateTime, @Remarks,
-                        @FileUrl, N'ERP Sync', @CreatedBy, ISNULL(@CreatedAt, SYSUTCDATETIME()), SYSUTCDATETIME()
+                        @VoucherId, @VendorId, NULL, NULL,
+                        @VoucherNo, @OutletId, @OutletName, @InvoiceAmount,
+                        @PaidAmount, @PaymentType, N'ERP Sync', NULL,
+                        @PaymentDate, @Remarks, N'ERP Sync', @CreatedBy, SYSUTCDATETIME()
                     );
                     """;
-
-                long newInvoiceId;
-                await using (var insCmd = new SqlCommand(insertVcInvSql, conn))
-                {
-                    insCmd.Parameters.AddWithValue("@VoucherId", v.VoucherId);
-                    insCmd.Parameters.AddWithValue("@VendorId", vendorId);
-                    insCmd.Parameters.AddWithValue("@VoucherNo", v.VoucherNo);
-                    insCmd.Parameters.AddWithValue("@PurchaseDate", (object?)v.PurchaseDate ?? DBNull.Value);
-                    insCmd.Parameters.AddWithValue("@InvoiceDate", (object?)v.InvoiceDate ?? DBNull.Value);
-                    insCmd.Parameters.AddWithValue("@OutletId", (object?)v.OutletId ?? DBNull.Value);
-                    insCmd.Parameters.AddWithValue("@OutletName", v.OutletName);
-                    insCmd.Parameters.AddWithValue("@PoId", (object?)v.PoId ?? DBNull.Value);
-                    insCmd.Parameters.AddWithValue("@InvoiceValue", v.InvoiceValue);
-                    insCmd.Parameters.AddWithValue("@TotalPrice", v.TotalPrice);
-                    insCmd.Parameters.AddWithValue("@HeadVerified", v.HeadVerified);
-                    insCmd.Parameters.AddWithValue("@IsReturn", v.IsReturn);
-                    insCmd.Parameters.AddWithValue("@VerifiedBy", (object?)v.VerifiedBy ?? DBNull.Value);
-                    insCmd.Parameters.AddWithValue("@VerifiedDateTime", (object?)v.VerifiedDateTime ?? DBNull.Value);
-                    insCmd.Parameters.AddWithValue("@Remarks", (object?)v.Remarks ?? DBNull.Value);
-                    insCmd.Parameters.AddWithValue("@FileUrl", (object?)v.FileUrl ?? DBNull.Value);
-                    insCmd.Parameters.AddWithValue("@CreatedBy", (object?)v.CreatedBy ?? DBNull.Value);
-                    insCmd.Parameters.AddWithValue("@CreatedAt", (object?)v.CreatedAt ?? DBNull.Value);
-                    newInvoiceId = Convert.ToInt64(await insCmd.ExecuteScalarAsync(ct));
-                }
-                syncedInvoices++;
-
-                const string copyItemsSql = """
-                    INSERT INTO dbo.VC_Vendor_Invoice_Items
-                    (
-                        InvoiceId, PurchaseId, RmId, RmCode, RmName,
-                        Quantity, UnitPrice, TaxableAmount, TaxAmount, LineTotal
-                    )
-                    SELECT
-                        @InvoiceId,
-                        p.Purchase_ID,
-                        p.RM_ID,
-                        ISNULL(rm.RM_Code, CAST(p.RM_ID AS varchar(20))),
-                        ISNULL(rm.RM_Name, CONCAT('Material #', p.RM_ID)),
-                        CAST(ISNULL(p.Quantity, 0) AS DECIMAL(18, 4)),
-                        CAST(ISNULL(p.Unit_Price, 0) AS DECIMAL(18, 4)),
-                        CAST(ISNULL(p.Price, 0) AS DECIMAL(18, 2)),
-                        CAST(ISNULL(p.Tax, 0) AS DECIMAL(18, 2)),
-                        CAST(ISNULL(p.Total, 0) AS DECIMAL(18, 2))
-                    FROM dbo.K_Purchases p
-                    LEFT JOIN dbo.K_RawMaterials_Master rm ON rm.RM_ID = p.RM_ID
-                    WHERE p.Purchase_Voucher_ID = @VoucherId;
-                    """;
-                await using (var copyCmd = new SqlCommand(copyItemsSql, conn))
-                {
-                    copyCmd.Parameters.AddWithValue("@InvoiceId", newInvoiceId);
-                    copyCmd.Parameters.AddWithValue("@VoucherId", v.VoucherId);
-                    syncedItems += await copyCmd.ExecuteNonQueryAsync(ct);
-                }
-            }
-            else
-            {
-                const string updateVcInvSql = """
-                    UPDATE dbo.VC_Vendor_Invoices
-                    SET HeadVerified = @HeadVerified,
-                        IsReturn = @IsReturn,
-                        VerifiedBy = @VerifiedBy,
-                        VerifiedDateTime = @VerifiedDateTime,
-                        FileUrl = COALESCE(FileUrl, @FileUrl),
-                        LastSyncedAtUtc = SYSUTCDATETIME()
-                    WHERE InvoiceId = @InvoiceId;
-                    """;
-                await using var updCmd = new SqlCommand(updateVcInvSql, conn);
-                updCmd.Parameters.AddWithValue("@HeadVerified", v.HeadVerified);
-                updCmd.Parameters.AddWithValue("@IsReturn", v.IsReturn);
-                updCmd.Parameters.AddWithValue("@VerifiedBy", (object?)v.VerifiedBy ?? DBNull.Value);
-                updCmd.Parameters.AddWithValue("@VerifiedDateTime", (object?)v.VerifiedDateTime ?? DBNull.Value);
-                updCmd.Parameters.AddWithValue("@FileUrl", (object?)v.FileUrl ?? DBNull.Value);
-                updCmd.Parameters.AddWithValue("@InvoiceId", existingInvoiceId.Value);
-                await updCmd.ExecuteNonQueryAsync(ct);
-            }
-
-            if (v.ErpPaid > 0m)
-            {
-                decimal ledgerPaid = 0m;
-                await using (var sumCmd = new SqlCommand(
-                    "SELECT ISNULL(SUM(PaidAmount), 0) FROM dbo.VC_Vendor_Payments WHERE PurchaseVoucherId = @VoucherId AND VendorId = @VendorId;",
-                    conn))
-                {
-                    sumCmd.Parameters.AddWithValue("@VoucherId", v.VoucherId);
-                    sumCmd.Parameters.AddWithValue("@VendorId", vendorId);
-                    ledgerPaid = Convert.ToDecimal(await sumCmd.ExecuteScalarAsync(ct));
-                }
-
-                var diff = v.ErpPaid - ledgerPaid;
-                if (diff > 0.009m)
-                {
-                    var payType = DeterminePaymentType(v.TotalPrice, v.ErpPaid);
-                    const string insPaySql = """
-                        INSERT INTO dbo.VC_Vendor_Payments
-                        (
-                            PurchaseVoucherId, VendorId, BrandId, BrandName,
-                            VoucherNo, OutletId, OutletName, InvoiceAmount,
-                            PaidAmount, PaymentType, PaymentSource, ReferenceNo,
-                            PaymentDate, Remarks, SourceSystem, CreatedBy, CreatedAtUtc
-                        )
-                        VALUES
-                        (
-                            @VoucherId, @VendorId, NULL, NULL,
-                            @VoucherNo, @OutletId, @OutletName, @InvoiceAmount,
-                            @PaidAmount, @PaymentType, N'ERP Sync', NULL,
-                            @PaymentDate, @Remarks, N'ERP Sync', @CreatedBy, SYSUTCDATETIME()
-                        );
-                        """;
-                    await using var payCmd = new SqlCommand(insPaySql, conn);
-                    payCmd.Parameters.AddWithValue("@VoucherId", v.VoucherId);
-                    payCmd.Parameters.AddWithValue("@VendorId", vendorId);
-                    payCmd.Parameters.AddWithValue("@VoucherNo", v.VoucherNo);
-                    payCmd.Parameters.AddWithValue("@OutletId", (object?)v.OutletId ?? DBNull.Value);
-                    payCmd.Parameters.AddWithValue("@OutletName", v.OutletName);
-                    payCmd.Parameters.AddWithValue("@InvoiceAmount", v.TotalPrice);
-                    payCmd.Parameters.AddWithValue("@PaidAmount", diff);
-                    payCmd.Parameters.AddWithValue("@PaymentType", payType);
-                    payCmd.Parameters.AddWithValue("@PaymentDate", v.ModifiedAt ?? v.CreatedAt ?? DateTime.UtcNow);
-                    payCmd.Parameters.AddWithValue("@Remarks", (object?)v.Remarks ?? DBNull.Value);
-                    payCmd.Parameters.AddWithValue("@CreatedBy", v.ModifiedBy ?? "ERP");
-                    await payCmd.ExecuteNonQueryAsync(ct);
-                    syncedPayments++;
-                }
+                await using var payCmd = new SqlCommand(insPaySql, conn);
+                payCmd.Parameters.AddWithValue("@VoucherId", v.VoucherId);
+                payCmd.Parameters.AddWithValue("@VendorId", vendorId);
+                payCmd.Parameters.AddWithValue("@VoucherNo", v.VoucherNo);
+                payCmd.Parameters.AddWithValue("@OutletId", (object?)v.OutletId ?? DBNull.Value);
+                payCmd.Parameters.AddWithValue("@OutletName", v.OutletName);
+                payCmd.Parameters.AddWithValue("@InvoiceAmount", v.TotalPrice);
+                payCmd.Parameters.AddWithValue("@PaidAmount", diff);
+                payCmd.Parameters.AddWithValue("@PaymentType", payType);
+                payCmd.Parameters.AddWithValue("@PaymentDate", v.ModifiedAt ?? v.CreatedAt ?? DateTime.UtcNow);
+                payCmd.Parameters.AddWithValue("@Remarks", (object?)v.Remarks ?? DBNull.Value);
+                payCmd.Parameters.AddWithValue("@CreatedBy", v.ModifiedBy ?? "ERP");
+                await payCmd.ExecuteNonQueryAsync(ct);
+                syncedPayments++;
             }
         }
 
-        return new VendorSyncResultDto(syncedInvoices, syncedItems, syncedPayments, DateTime.UtcNow);
+        return new VendorSyncResultDto(0, 0, syncedPayments, DateTime.UtcNow);
     }
 
     public async Task<IReadOnlyList<VendorInvoiceDto>> GetInvoicesAsync(int vendorId, CancellationToken ct)
@@ -497,29 +354,28 @@ public sealed class VendorPortalService(IConfiguration configuration)
         await using var conn = new SqlConnection(ConnectionString);
         await conn.OpenAsync(ct);
 
-        await EnsureSyncedIfEmptyAsync(conn, vendorId, ct);
-
         const string sql = """
             SELECT TOP 200
-                ISNULL(PurchaseVoucherId, InvoiceId) AS EffectiveId,
-                VoucherNo,
-                PurchaseDate,
-                InvoiceDate,
-                OutletId,
-                ISNULL(OutletName, CASE WHEN OutletId IS NULL THEN '-' ELSE CONCAT('Outlet #', OutletId) END) AS OutletName,
-                PoId,
-                InvoiceValue,
-                TotalPrice,
-                HeadVerified,
-                IsReturn,
-                VerifiedBy,
-                VerifiedDateTime,
-                Remarks,
-                FileUrl,
-                CreatedAtUtc
-            FROM dbo.VC_Vendor_Invoices
-            WHERE VendorId = @VendorId
-            ORDER BY InvoiceId DESC;
+                pv.Purchase_Voucher_ID,
+                ISNULL(pv.Voucher_No, CONCAT('PV-', pv.Purchase_Voucher_ID)) AS Voucher_No,
+                pv.Purchase_Date,
+                pv.Invoice_Date,
+                pv.Outlet_ID,
+                ISNULL(o.Outlet_Name, CASE WHEN pv.Outlet_ID IS NULL THEN '-' ELSE CONCAT('Outlet #', pv.Outlet_ID) END) AS Outlet_Name,
+                pv.PO_ID,
+                ISNULL(pv.Invoice_Value, 0) AS Invoice_Value,
+                ISNULL(pv.Total_Price, 0) AS Total_Price,
+                ISNULL(pv.Head_Verified, 0) AS Head_Verified,
+                ISNULL(pv.isReturn, 0) AS IsReturn,
+                pv.Verified_By,
+                pv.Verified_DateTime,
+                pv.Remarks,
+                pv.File1_URL,
+                pv.CreatedAt
+            FROM dbo.K_Purchase_Vouchers pv
+            LEFT JOIN dbo.Outlets o ON o.Outlet_ID = pv.Outlet_ID
+            WHERE pv.Vendor_ID = @VendorId
+            ORDER BY pv.Purchase_Voucher_ID DESC;
             """;
 
         await using var cmd = new SqlCommand(sql, conn);
@@ -570,24 +426,22 @@ public sealed class VendorPortalService(IConfiguration configuration)
 
         const string linesSql = """
             SELECT
-                ISNULL(i.PurchaseId, i.InvoiceItemId) AS LineId,
-                i.RmId,
-                ISNULL(i.RmCode, CAST(i.RmId AS varchar(20))) AS RmCode,
-                ISNULL(i.RmName, CONCAT('Material #', i.RmId)) AS RmName,
-                i.Quantity,
-                i.UnitPrice,
-                i.TaxableAmount,
-                i.TaxAmount,
-                i.LineTotal
-            FROM dbo.VC_Vendor_Invoice_Items i
-            INNER JOIN dbo.VC_Vendor_Invoices h ON h.InvoiceId = i.InvoiceId
-            WHERE h.VendorId = @VendorId
-              AND (h.PurchaseVoucherId = @VoucherId OR h.InvoiceId = @VoucherId)
-            ORDER BY i.InvoiceItemId;
+                p.Purchase_ID,
+                p.RM_ID,
+                ISNULL(rm.RM_Code, CAST(p.RM_ID AS varchar(20))) AS RM_Code,
+                ISNULL(rm.RM_Name, CONCAT('Material #', p.RM_ID)) AS RM_Name,
+                ISNULL(p.Quantity, 0) AS Quantity,
+                ISNULL(p.Unit_Price, 0) AS Unit_Price,
+                ISNULL(p.Price, 0) AS Price,
+                ISNULL(p.Tax, 0) AS Tax,
+                ISNULL(p.Total, 0) AS Total
+            FROM dbo.K_Purchases p
+            LEFT JOIN dbo.K_RawMaterials_Master rm ON rm.RM_ID = p.RM_ID
+            WHERE p.Purchase_Voucher_ID = @VoucherId
+            ORDER BY p.Purchase_ID;
             """;
 
         await using var cmd = new SqlCommand(linesSql, conn);
-        cmd.Parameters.AddWithValue("@VendorId", vendorId);
         cmd.Parameters.AddWithValue("@VoucherId", purchaseVoucherId);
         var lines = new List<VendorInvoiceLineDto>();
         await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -764,7 +618,7 @@ public sealed class VendorPortalService(IConfiguration configuration)
             {
                 if (poRates.TryGetValue(item.RmId, out var poRate) && item.UnitPrice > poRate)
                 {
-                    priceChanges.Add($"RM#{item.RmId}: ₹{poRate:0.##} -> ₹{item.UnitPrice:0.##}");
+                    priceChanges.Add($"RM#{item.RmId}: Rs.{poRate:0.##} -> Rs.{item.UnitPrice:0.##}");
                 }
             }
 
@@ -830,59 +684,6 @@ public sealed class VendorPortalService(IConfiguration configuration)
                 );
                 """;
 
-            const string insertVcHeaderSql = """
-                INSERT INTO dbo.VC_Vendor_Invoices
-                (
-                    PurchaseVoucherId, VendorId, VoucherNo, PurchaseDate, InvoiceDate,
-                    OutletId, OutletName, PoId, InvoiceValue, TotalPrice,
-                    HeadVerified, IsReturn, Remarks, PriceVarianceReason,
-                    SourceSystem, CreatedBy, CreatedAtUtc, LastSyncedAtUtc
-                )
-                OUTPUT INSERTED.InvoiceId
-                VALUES
-                (
-                    @VoucherId, @VendorId, @VoucherNo, @PurchaseDate, @InvoiceDate,
-                    @OutletId,
-                    ISNULL((SELECT TOP 1 Outlet_Name FROM dbo.Outlets WHERE Outlet_ID = @OutletId), CONCAT('Outlet #', @OutletId)),
-                    @PoId, @InvoiceValue, @TotalPrice,
-                    0, 0, @Remarks, @PriceVarianceReason,
-                    N'Portal', @CreatedBy, SYSUTCDATETIME(), SYSUTCDATETIME()
-                );
-                """;
-
-            long vcInvoiceId;
-            await using (var vcCmd = new SqlCommand(insertVcHeaderSql, conn, (SqlTransaction)tx))
-            {
-                vcCmd.Parameters.AddWithValue("@VoucherId", voucherId);
-                vcCmd.Parameters.AddWithValue("@VendorId", vendorId);
-                vcCmd.Parameters.AddWithValue("@VoucherNo", req.VoucherNo.Trim());
-                vcCmd.Parameters.AddWithValue("@PurchaseDate", DateTime.UtcNow);
-                vcCmd.Parameters.AddWithValue("@InvoiceDate", req.InvoiceDate);
-                vcCmd.Parameters.AddWithValue("@OutletId", req.OutletId);
-                vcCmd.Parameters.AddWithValue("@PoId", (object?)req.PoId ?? DBNull.Value);
-                vcCmd.Parameters.AddWithValue("@InvoiceValue", totalPrice);
-                vcCmd.Parameters.AddWithValue("@TotalPrice", totalPrice);
-                vcCmd.Parameters.AddWithValue("@Remarks", (object?)finalRemarks ?? DBNull.Value);
-                vcCmd.Parameters.AddWithValue("@PriceVarianceReason", string.IsNullOrWhiteSpace(req.PriceVarianceReason) ? DBNull.Value : req.PriceVarianceReason.Trim());
-                vcCmd.Parameters.AddWithValue("@CreatedBy", actorEmail);
-                vcInvoiceId = Convert.ToInt64(await vcCmd.ExecuteScalarAsync(ct));
-            }
-
-            const string insertVcLineSql = """
-                INSERT INTO dbo.VC_Vendor_Invoice_Items
-                (
-                    InvoiceId, PurchaseId, RmId, RmCode, RmName,
-                    Quantity, UnitPrice, TaxableAmount, TaxAmount, LineTotal
-                )
-                SELECT
-                    @InvoiceId, NULL, @RmId,
-                    ISNULL(rm.RM_Code, CAST(@RmId AS varchar(20))),
-                    ISNULL(rm.RM_Name, CONCAT('Material #', @RmId)),
-                    @Qty, @UnitPrice, @Taxable, @Tax, @Total
-                FROM (SELECT @RmId AS RmId) x
-                LEFT JOIN dbo.K_RawMaterials_Master rm ON rm.RM_ID = x.RmId;
-                """;
-
             foreach (var item in req.Items)
             {
                 var taxable = item.Quantity * item.UnitPrice;
@@ -898,16 +699,6 @@ public sealed class VendorPortalService(IConfiguration configuration)
                 lCmd.Parameters.AddWithValue("@Total", total);
                 lCmd.Parameters.AddWithValue("@VoucherId", voucherId);
                 await lCmd.ExecuteNonQueryAsync(ct);
-
-                await using var vclCmd = new SqlCommand(insertVcLineSql, conn, (SqlTransaction)tx);
-                vclCmd.Parameters.AddWithValue("@InvoiceId", vcInvoiceId);
-                vclCmd.Parameters.AddWithValue("@RmId", item.RmId);
-                vclCmd.Parameters.AddWithValue("@Qty", item.Quantity);
-                vclCmd.Parameters.AddWithValue("@UnitPrice", item.UnitPrice);
-                vclCmd.Parameters.AddWithValue("@Taxable", taxable);
-                vclCmd.Parameters.AddWithValue("@Tax", tax);
-                vclCmd.Parameters.AddWithValue("@Total", total);
-                await vclCmd.ExecuteNonQueryAsync(ct);
             }
 
             await tx.CommitAsync(ct);
@@ -959,15 +750,8 @@ public sealed class VendorPortalService(IConfiguration configuration)
         var relativeUrl = $"/uploads/vendor-invoices/{vendorId}/{safeName}";
 
         await using (var upd = new SqlCommand(
-            """
-            UPDATE dbo.VC_Vendor_Invoices
-            SET FileUrl = @Url, ModifiedBy = @By, ModifiedAtUtc = SYSUTCDATETIME()
-            WHERE VendorId = @VendorId AND (PurchaseVoucherId = @Id OR InvoiceId = @Id);
-
-            UPDATE dbo.K_Purchase_Vouchers
-            SET File1_URL = @Url, ModifiedBy = @By, ModifiedAt = SYSUTCDATETIME()
-            WHERE Purchase_Voucher_ID = @Id AND Vendor_ID = @VendorId;
-            """, conn))
+            "UPDATE dbo.K_Purchase_Vouchers SET File1_URL = @Url, ModifiedBy = @By, ModifiedAt = SYSUTCDATETIME() WHERE Purchase_Voucher_ID = @Id AND Vendor_ID = @VendorId;",
+            conn))
         {
             upd.Parameters.AddWithValue("@Url", relativeUrl);
             upd.Parameters.AddWithValue("@By", actorEmail);
@@ -1048,21 +832,21 @@ public sealed class VendorPortalService(IConfiguration configuration)
         await using var conn = new SqlConnection(ConnectionString);
         await conn.OpenAsync(ct);
 
-        await EnsureSyncedIfEmptyAsync(conn, vendorId, ct);
-
         var txByVoucher = await LoadTransactionsByVendorAsync(conn, vendorId, null, ct);
 
         const string sql = """
             SELECT TOP 200
-                ISNULL(PurchaseVoucherId, InvoiceId) AS EffectiveId,
-                VoucherNo,
-                ISNULL(OutletName, CASE WHEN OutletId IS NULL THEN '-' ELSE CONCAT('Outlet #', OutletId) END) AS OutletName,
-                TotalPrice AS InvoiceAmount,
-                ISNULL(ModifiedAtUtc, CreatedAtUtc) AS LastUpdatedAt,
-                Remarks
-            FROM dbo.VC_Vendor_Invoices
-            WHERE VendorId = @VendorId
-            ORDER BY InvoiceId DESC;
+                pv.Purchase_Voucher_ID,
+                ISNULL(pv.Voucher_No, CONCAT('PV-', pv.Purchase_Voucher_ID)) AS Voucher_No,
+                ISNULL(o.Outlet_Name, CASE WHEN pv.Outlet_ID IS NULL THEN '-' ELSE CONCAT('Outlet #', pv.Outlet_ID) END) AS Outlet_Name,
+                ISNULL(pv.Total_Price, ISNULL(pv.Invoice_Value, 0)) AS InvoiceAmount,
+                ISNULL(pv.InvoiceReceipt_value, 0) AS PaidAmount,
+                pv.ModifiedAt,
+                pv.Remarks
+            FROM dbo.K_Purchase_Vouchers pv
+            LEFT JOIN dbo.Outlets o ON o.Outlet_ID = pv.Outlet_ID
+            WHERE pv.Vendor_ID = @VendorId
+            ORDER BY pv.Purchase_Voucher_ID DESC;
             """;
 
         await using var cmd = new SqlCommand(sql, conn);
@@ -1073,12 +857,13 @@ public sealed class VendorPortalService(IConfiguration configuration)
         {
             var voucherId = r.GetInt64(0);
             var invAmt = Convert.ToDecimal(r.GetValue(3));
-            var modifiedAt = r.IsDBNull(4) ? (DateTime?)null : r.GetDateTime(4);
-            var remarks = r.IsDBNull(5) ? null : r.GetString(5);
+            var legacyPaidAmt = Convert.ToDecimal(r.GetValue(4));
+            var modifiedAt = r.IsDBNull(5) ? (DateTime?)null : r.GetDateTime(5);
+            var remarks = r.IsDBNull(6) ? null : r.GetString(6);
 
             txByVoucher.TryGetValue(voucherId, out var txs);
             var hasLedger = txs is { Count: > 0 };
-            var paidAmt = hasLedger ? txs!.Sum(t => t.PaidAmount) : 0m;
+            var paidAmt = hasLedger ? txs!.Sum(t => t.PaidAmount) : legacyPaidAmt;
             var (outstanding, status) = ComputePaymentSummary(invAmt, paidAmt);
             var latestTx = hasLedger ? txs![0] : null;
 
@@ -1134,19 +919,21 @@ public sealed class VendorPortalService(IConfiguration configuration)
         try
         {
             decimal invoiceAmount;
+            decimal legacyPaid;
             string voucherNo;
             int? outletId;
             string? outletName;
 
             const string voucherSql = """
                 SELECT TOP 1
-                    TotalPrice AS InvoiceAmount,
-                    VoucherNo,
-                    OutletId,
-                    OutletName
-                FROM dbo.VC_Vendor_Invoices
-                WHERE VendorId = @VendorId
-                  AND (PurchaseVoucherId = @VoucherId OR InvoiceId = @VoucherId);
+                    ISNULL(pv.Total_Price, ISNULL(pv.Invoice_Value, 0)) AS InvoiceAmount,
+                    ISNULL(pv.InvoiceReceipt_value, 0) AS LegacyPaid,
+                    ISNULL(pv.Voucher_No, CONCAT('PV-', pv.Purchase_Voucher_ID)) AS VoucherNo,
+                    pv.Outlet_ID,
+                    ISNULL(o.Outlet_Name, CASE WHEN pv.Outlet_ID IS NULL THEN '-' ELSE CONCAT('Outlet #', pv.Outlet_ID) END) AS OutletName
+                FROM dbo.K_Purchase_Vouchers pv
+                LEFT JOIN dbo.Outlets o ON o.Outlet_ID = pv.Outlet_ID
+                WHERE pv.Purchase_Voucher_ID = @VoucherId AND pv.Vendor_ID = @VendorId;
                 """;
 
             await using (var vCmd = new SqlCommand(voucherSql, conn, (SqlTransaction)tx))
@@ -1155,17 +942,19 @@ public sealed class VendorPortalService(IConfiguration configuration)
                 vCmd.Parameters.AddWithValue("@VendorId", vendorId);
                 await using var vr = await vCmd.ExecuteReaderAsync(ct);
                 if (!await vr.ReadAsync(ct))
-                    return (false, "Invoice not found for this vendor. Try syncing from ERP first.", null);
+                    return (false, "Invoice not found for this vendor.", null);
 
                 invoiceAmount = Convert.ToDecimal(vr.GetValue(0));
-                voucherNo = vr.GetString(1);
-                outletId = vr.IsDBNull(2) ? null : vr.GetInt32(2);
-                outletName = vr.IsDBNull(3) ? null : vr.GetString(3);
+                legacyPaid = Convert.ToDecimal(vr.GetValue(1));
+                voucherNo = vr.GetString(2);
+                outletId = vr.IsDBNull(3) ? null : vr.GetInt32(3);
+                outletName = vr.IsDBNull(4) ? null : vr.GetString(4);
             }
 
-            decimal alreadyPaid = 0m;
+            decimal ledgerSum = 0m;
+            int ledgerCount = 0;
             const string sumSql = """
-                SELECT ISNULL(SUM(PaidAmount), 0)
+                SELECT ISNULL(SUM(PaidAmount), 0), COUNT(1)
                 FROM dbo.VC_Vendor_Payments
                 WHERE PurchaseVoucherId = @VoucherId AND VendorId = @VendorId;
                 """;
@@ -1173,8 +962,15 @@ public sealed class VendorPortalService(IConfiguration configuration)
             {
                 sCmd.Parameters.AddWithValue("@VoucherId", req.PurchaseVoucherId);
                 sCmd.Parameters.AddWithValue("@VendorId", vendorId);
-                alreadyPaid = Convert.ToDecimal(await sCmd.ExecuteScalarAsync(ct));
+                await using var sr = await sCmd.ExecuteReaderAsync(ct);
+                if (await sr.ReadAsync(ct))
+                {
+                    ledgerSum = Convert.ToDecimal(sr.GetValue(0));
+                    ledgerCount = sr.GetInt32(1);
+                }
             }
+
+            var alreadyPaid = ledgerCount > 0 ? ledgerSum : legacyPaid;
 
             var newTotalPaid = alreadyPaid + req.PaidAmount;
 

@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Eye, PlusCircle, RefreshCw, Search } from 'lucide-react'
+import { Eye, PlusCircle, Search } from 'lucide-react'
 import { StatusBadge } from '../../components/common/StatusBadge'
-import { usePortalData } from '../../contexts/PortalDataContext'
 import { apiRequest } from '../../services/api'
 
 interface VendorInvoiceApi {
@@ -25,44 +24,18 @@ interface VendorInvoiceApi {
 const PAGE_SIZE = 10
 
 export function VendorInvoicesPage() {
-  const { notify } = usePortalData()
   const [invoices, setInvoices] = useState<VendorInvoiceApi[]>([])
   const [loading, setLoading] = useState(true)
-  const [syncing, setSyncing] = useState(false)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [page, setPage] = useState(1)
 
-  const loadInvoices = useCallback(() => {
-    setLoading(true)
+  useEffect(() => {
     apiRequest<VendorInvoiceApi[]>('/api/vendor/invoices')
       .then(setInvoices)
       .catch(() => setInvoices([]))
       .finally(() => setLoading(false))
   }, [])
-
-  useEffect(() => {
-    loadInvoices()
-  }, [loadInvoices])
-
-  async function handleSyncFromErp() {
-    setSyncing(true)
-    try {
-      const res = await apiRequest<{ syncedInvoices: number; syncedItems: number; syncedPayments: number }>(
-        '/api/vendor/sync',
-        { method: 'POST' },
-      )
-      notify(
-        `Synced ${res.syncedInvoices} invoice(s), ${res.syncedItems} item(s), ${res.syncedPayments} payment(s) from ERP.`,
-        'success',
-      )
-      loadInvoices()
-    } catch (err: unknown) {
-      notify(err instanceof Error ? err.message : 'Failed to sync from ERP.', 'error')
-    } finally {
-      setSyncing(false)
-    }
-  }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -87,21 +60,10 @@ export function VendorInvoicesPage() {
           <h1>Supplies &amp; Invoices</h1>
           <p className="ag-muted">Track submitted supplies, verification status, and invoice amounts.</p>
         </div>
-        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="ag-btn ag-btn-ghost"
-            onClick={() => void handleSyncFromErp()}
-            disabled={syncing}
-          >
-            <RefreshCw size={16} />
-            <span>{syncing ? 'Syncing...' : 'Sync from ERP'}</span>
-          </button>
-          <Link to="/vendor/submit-invoice" className="ag-btn ag-btn-gold">
-            <PlusCircle size={18} />
-            <span>Submit Supply</span>
-          </Link>
-        </div>
+        <Link to="/vendor/submit-invoice" className="ag-btn ag-btn-gold">
+          <PlusCircle size={18} />
+          <span>Submit Supply</span>
+        </Link>
       </div>
 
       <section className="ag-card">

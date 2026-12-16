@@ -531,7 +531,7 @@ public sealed partial class InvoiceOcrService(ILogger<InvoiceOcrService> logger)
         }
     }
 
-    [GeneratedRegex(@"(?:Invoice\s*(?:No\.?|Number|#)|Inv\.?\s*(?:No\.?|#)|Voucher\s*(?:No\.?|#))\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-\/]{2,})", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:Invoice\s*(?:No\.?|Number|#|ID)|Inv\.?\s*(?:No\.?|#)|Voucher\s*(?:No\.?|#))\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-\/]{1,})", RegexOptions.IgnoreCase)]
     private static partial Regex InvoiceNumberRegex();
 
     [GeneratedRegex(@"\b(INV[-\/][A-Za-z0-9\-\/]{2,})\b", RegexOptions.IgnoreCase)]

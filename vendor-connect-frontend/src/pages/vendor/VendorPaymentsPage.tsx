@@ -119,7 +119,7 @@ export function VendorPaymentsPage() {
         { method: 'POST' },
       )
       notify(
-        `Synced ${res.syncedInvoices} invoice(s), ${res.syncedPayments} payment(s) from ERP.`,
+        `Synced ${res.syncedPayments} payment(s) from ERP.`,
         'success',
       )
       loadPayments()

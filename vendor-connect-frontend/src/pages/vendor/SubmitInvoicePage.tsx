@@ -61,10 +61,16 @@ export function SubmitInvoicePage() {
   const [lines, setLines] = useState<InvoiceLineDraft[]>([])
   const [invoiceFile, setInvoiceFile] = useState<File | null>(null)
   const [extracting, setExtracting] = useState(false)
+  const [extractedCheck, setExtractedCheck] = useState<{
+    invoiceNumber: string | null
+    grandTotal: number | null
+    invoiceDate: string | null
+  } | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
   async function handleInvoiceFileChange(file: File | null) {
     setInvoiceFile(file)
+    setExtractedCheck(null)
     if (!file) return
 
     const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
@@ -107,11 +113,15 @@ export function SubmitInvoicePage() {
         }[]
       }
 
-      if (extracted.invoiceNumber) setVoucherNo(extracted.invoiceNumber)
-      if (extracted.invoiceDate) setInvoiceDate(extracted.invoiceDate)
+      const effectiveVoucherNo = voucherNo.trim() || extracted.invoiceNumber || ''
+      if (!voucherNo.trim() && extracted.invoiceNumber) {
+        setVoucherNo(extracted.invoiceNumber)
+      }
+      if (extracted.invoiceDate && lines.length === 0) setInvoiceDate(extracted.invoiceDate)
       if (extracted.remarks && !remarks) setRemarks(extracted.remarks)
 
       const extractedItems = extracted.items ?? []
+      let effectiveLines = lines
       let poMatchedAndFilled = false
 
       if (extracted.matchedPoId && !linkedPoId) {
@@ -130,51 +140,80 @@ export function SubmitInvoicePage() {
           if (found.outletId) setSelectedOutletId(String(found.outletId))
           if (lines.length === 0 && found.items.length > 0) {
             const byRmId = new Map(extractedItems.map((x) => [x.rmId, x]))
-            setLines(
-              found.items.map((it) => {
-                const extIt = byRmId.get(it.rmId)
-                return {
-                  rmId: it.rmId,
-                  rmCode: extIt?.rmCode ?? `RM-${it.rmId}`,
-                  rmName: it.rmName,
-                  requiredQty: it.quantity,
-                  quantity: extIt ? extIt.quantity : it.quantity,
-                  approvedRate: it.rate,
-                  unitPrice: extIt ? extIt.unitPrice : it.rate,
-                  taxPercent: extIt ? extIt.taxPercent : it.taxPercent,
-                }
-              }),
-            )
+            effectiveLines = found.items.map((it) => {
+              const extIt = byRmId.get(it.rmId)
+              return {
+                rmId: it.rmId,
+                rmCode: extIt?.rmCode ?? `RM-${it.rmId}`,
+                rmName: it.rmName,
+                requiredQty: it.quantity,
+                quantity: extIt ? extIt.quantity : it.quantity,
+                approvedRate: it.rate,
+                unitPrice: extIt ? extIt.unitPrice : it.rate,
+                taxPercent: extIt ? extIt.taxPercent : it.taxPercent,
+              }
+            })
+            setLines(effectiveLines)
           }
         }
       }
 
       if (!poMatchedAndFilled) {
-        if (extracted.matchedOutletId && !selectedIndentId) {
+        if (extracted.matchedOutletId && !selectedIndentId && lines.length === 0) {
           setSelectedOutletId(String(extracted.matchedOutletId))
         }
-        if (extractedItems.length > 0 && !selectedIndentId) {
-          setLines(
-            extractedItems.map((it) => ({
-              rmId: it.rmId,
-              rmCode: it.rmCode,
-              rmName: it.rmName,
-              requiredQty: it.quantity,
-              quantity: it.quantity,
-              approvedRate: it.approvedRate,
-              unitPrice: it.unitPrice,
-              taxPercent: it.taxPercent,
-            })),
-          )
+        if (extractedItems.length > 0 && !selectedIndentId && lines.length === 0) {
+          effectiveLines = extractedItems.map((it) => ({
+            rmId: it.rmId,
+            rmCode: it.rmCode,
+            rmName: it.rmName,
+            requiredQty: it.quantity,
+            quantity: it.quantity,
+            approvedRate: it.approvedRate,
+            unitPrice: it.unitPrice,
+            taxPercent: it.taxPercent,
+          }))
+          setLines(effectiveLines)
         }
       }
 
-      notify(
-        extractedItems.length > 0
-          ? `Extracted invoice details & ${extractedItems.length} item(s) from file.`
-          : 'Invoice number & details extracted from file.',
-        'success',
-      )
+      setExtractedCheck({
+        invoiceNumber: extracted.invoiceNumber,
+        grandTotal: extracted.grandTotal,
+        invoiceDate: extracted.invoiceDate,
+      })
+
+      const effectiveTotal = effectiveLines.reduce((s, l) => {
+        const base = l.quantity * l.unitPrice
+        return s + base + (base * l.taxPercent) / 100
+      }, 0)
+
+      const immediateMismatches: string[] = []
+      if (
+        extracted.invoiceNumber &&
+        effectiveVoucherNo &&
+        extracted.invoiceNumber.trim().toUpperCase() !== effectiveVoucherNo.trim().toUpperCase()
+      ) {
+        immediateMismatches.push(`Invoice # (${effectiveVoucherNo} vs file ${extracted.invoiceNumber})`)
+      }
+      if (
+        extracted.grandTotal !== null &&
+        effectiveLines.length > 0 &&
+        Math.abs(effectiveTotal - extracted.grandTotal) > 1.0
+      ) {
+        immediateMismatches.push(`Total (₹${effectiveTotal.toFixed(2)} vs file ₹${extracted.grandTotal.toFixed(2)})`)
+      }
+
+      if (immediateMismatches.length > 0) {
+        notify(`Mismatch with uploaded file: ${immediateMismatches.join(', ')}.`, 'error')
+      } else {
+        notify(
+          extractedItems.length > 0
+            ? `Uploaded invoice matched & ${extractedItems.length} item(s) loaded.`
+            : 'Uploaded invoice matched entered details.',
+          'success',
+        )
+      }
     } catch (err: unknown) {
       notify(err instanceof Error ? err.message : 'Could not extract details from file.', 'info')
     } finally {
@@ -319,10 +358,49 @@ export function SubmitInvoicePage() {
   const hasPriceIncrease = lines.some((l) => l.unitPrice - l.approvedRate > 0.001)
   const variancePercent = approvedGrandTotal > 0 ? (priceVariance / approvedGrandTotal) * 100 : 0
 
+  const invoiceMismatchReasons: string[] = []
+  if (invoiceFile && extractedCheck) {
+    if (
+      extractedCheck.invoiceNumber &&
+      voucherNo.trim() &&
+      extractedCheck.invoiceNumber.trim().toUpperCase() !== voucherNo.trim().toUpperCase()
+    ) {
+      invoiceMismatchReasons.push(
+        `Invoice Number mismatch: entered "${voucherNo.trim()}" vs uploaded file "${extractedCheck.invoiceNumber.trim()}"`,
+      )
+    }
+    if (
+      extractedCheck.grandTotal !== null &&
+      lines.length > 0 &&
+      Math.abs(grandTotal - extractedCheck.grandTotal) > 1.0
+    ) {
+      invoiceMismatchReasons.push(
+        `Grand Total mismatch: form ₹${grandTotal.toFixed(2)} vs uploaded file ₹${extractedCheck.grandTotal.toFixed(2)}`,
+      )
+    }
+  }
+
+  const hasExtractedVerification =
+    extractedCheck !== null &&
+    (extractedCheck.invoiceNumber !== null || extractedCheck.grandTotal !== null)
+
+  const canSubmitInvoice =
+    !invoiceFile ||
+    (!extracting && hasExtractedVerification && invoiceMismatchReasons.length === 0)
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (!selectedOutletId || !voucherNo.trim() || lines.length === 0) {
       notify('Select an outlet, enter invoice number (or upload an invoice image), and include at least one item.', 'error')
+      return
+    }
+    if (!canSubmitInvoice) {
+      notify(
+        invoiceMismatchReasons.length > 0
+          ? `Cannot submit: ${invoiceMismatchReasons.join(' | ')}`
+          : 'Please upload a valid invoice file that matches the entered details before submitting.',
+        'error',
+      )
       return
     }
     if (hasPriceIncrease && !priceVarianceReason.trim()) {
@@ -627,6 +705,45 @@ export function SubmitInvoicePage() {
               onChange={(e) => void handleInvoiceFileChange(e.target.files?.[0] ?? null)}
             />
           </label>
+
+          {invoiceFile && extractedCheck && (
+            <div
+              style={{
+                marginTop: '0.75rem',
+                padding: '0.75rem 1rem',
+                borderRadius: 8,
+                fontSize: '0.88rem',
+                background:
+                  !hasExtractedVerification || invoiceMismatchReasons.length > 0 ? '#fef2f2' : '#ecfdf5',
+                color:
+                  !hasExtractedVerification || invoiceMismatchReasons.length > 0 ? '#991b1b' : '#065f46',
+                border: `1px solid ${
+                  !hasExtractedVerification || invoiceMismatchReasons.length > 0 ? '#fecaca' : '#a7f3d0'
+                }`,
+              }}
+            >
+              {!hasExtractedVerification ? (
+                <div>
+                  <strong>Verification Failed:</strong> Could not extract Invoice Number or Grand Total from this file. Please upload a clearer invoice PDF/image.
+                </div>
+              ) : invoiceMismatchReasons.length > 0 ? (
+                <div>
+                  <strong>Invoice File Mismatch (Submit locked until matched):</strong>
+                  <ul style={{ margin: '0.35rem 0 0 1.2rem' }}>
+                    {invoiceMismatchReasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <div>
+                  <strong>Invoice File Matched:</strong> Entered details match the uploaded invoice
+                  {extractedCheck.invoiceNumber ? ` (#${extractedCheck.invoiceNumber})` : ''}
+                  {extractedCheck.grandTotal !== null ? ` • Total ₹${extractedCheck.grandTotal.toFixed(2)}` : ''}.
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         <section className="ag-card">
@@ -684,9 +801,17 @@ export function SubmitInvoicePage() {
                 <Printer size={16} />
                 <span>Generate Invoice</span>
               </button>
-              <button type="submit" className="ag-btn ag-btn-gold" disabled={submitting}>
-                {submitting ? 'Submitting...' : 'Submit Invoice'}
-              </button>
+              {canSubmitInvoice ? (
+                <button type="submit" className="ag-btn ag-btn-gold" disabled={submitting}>
+                  {submitting ? 'Submitting...' : 'Submit Invoice'}
+                </button>
+              ) : (
+                <span className="ag-muted" style={{ alignSelf: 'center', fontSize: '0.85rem' }}>
+                  {extracting
+                    ? 'Verifying invoice file...'
+                    : 'Uploaded invoice must match details to show Submit'}
+                </span>
+              )}
               <button type="button" className="ag-btn ag-btn-ghost" onClick={() => navigate('/vendor/invoices')}>
                 Cancel
               </button>
