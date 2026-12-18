@@ -67,54 +67,6 @@ export function VendorPaymentsPage() {
     return () => clearTimeout(timer)
   }, [search])
 
-  const tableWrapRef = useRef<HTMLDivElement | null>(null)
-  const [isDraggingTable, setIsDraggingTable] = useState(false)
-  const dragStateRef = useRef<{ active: boolean; startX: number; scrollLeft: number }>({
-    active: false,
-    startX: 0,
-    scrollLeft: 0,
-  })
-
-  function handleTableMouseDown(e: React.MouseEvent<HTMLDivElement>) {
-    if (e.button !== 0) return
-    const target = e.target as HTMLElement
-    if (target.closest('a, button, input, select, textarea')) return
-    const el = tableWrapRef.current
-    if (!el) return
-    dragStateRef.current = {
-      active: true,
-      startX: e.pageX - el.offsetLeft,
-      scrollLeft: el.scrollLeft,
-    }
-    setIsDraggingTable(true)
-  }
-
-  function handleTableMouseMove(e: React.MouseEvent<HTMLDivElement>) {
-    if (!dragStateRef.current.active) return
-    const el = tableWrapRef.current
-    if (!el) return
-    e.preventDefault()
-    const x = e.pageX - el.offsetLeft
-    const walk = x - dragStateRef.current.startX
-    el.scrollLeft = dragStateRef.current.scrollLeft - walk
-  }
-
-  function stopTableDrag() {
-    if (!dragStateRef.current.active) return
-    dragStateRef.current.active = false
-    setIsDraggingTable(false)
-  }
-
-  function handleTableWheel(e: React.WheelEvent<HTMLDivElement>) {
-    const el = tableWrapRef.current
-    if (!el) return
-    if (el.scrollWidth > el.clientWidth && (e.shiftKey || Math.abs(e.deltaX) > 0)) {
-      if (e.shiftKey && Math.abs(e.deltaY) > 0 && Math.abs(e.deltaX) === 0) {
-        el.scrollLeft += e.deltaY
-      }
-    }
-  }
-
   const loadPayments = useCallback(() => {
     setLoading(true)
     apiRequest<VendorPaymentsPagedApi>(
@@ -137,11 +89,39 @@ export function VendorPaymentsPage() {
       .finally(() => setLoading(false))
   }, [debouncedSearch, statusFilter, page, pageSize])
 
-  useEffect(() => {
-    loadPayments()
-  }, [loadPayments])
+  const initialSyncPromiseRef = useRef<Promise<void> | null>(null)
 
-  async function handleSyncFromErp() {
+  useEffect(() => {
+    let active = true
+    if (!initialSyncPromiseRef.current) {
+      setSyncing(true)
+      initialSyncPromiseRef.current = apiRequest<{ syncedInvoices: number; syncedItems: number; syncedPayments: number }>(
+        '/api/vendor/payments/sync',
+        { method: 'POST' },
+      )
+        .then((res) => {
+          if (res.syncedPayments > 0) {
+            notify(`Synced ${res.syncedPayments} payment(s).`, 'success')
+          }
+        })
+        .catch(() => {
+          // Proceed to load existing payments even if auto-sync fails
+        })
+    }
+
+    void initialSyncPromiseRef.current.then(() => {
+      if (active) {
+        setSyncing(false)
+        loadPayments()
+      }
+    })
+
+    return () => {
+      active = false
+    }
+  }, [loadPayments, notify])
+
+  async function handleRefresh() {
     setSyncing(true)
     try {
       const res = await apiRequest<{ syncedInvoices: number; syncedItems: number; syncedPayments: number }>(
@@ -149,12 +129,14 @@ export function VendorPaymentsPage() {
         { method: 'POST' },
       )
       notify(
-        `Synced ${res.syncedPayments} payment(s) from ERP.`,
+        res.syncedPayments > 0
+          ? `Refreshed and synced ${res.syncedPayments} payment(s).`
+          : 'Payments refreshed.',
         'success',
       )
       loadPayments()
     } catch (err: unknown) {
-      notify(err instanceof Error ? err.message : 'Failed to sync from ERP.', 'error')
+      notify(err instanceof Error ? err.message : 'Failed to refresh payments.', 'error')
     } finally {
       setSyncing(false)
     }
@@ -172,11 +154,11 @@ export function VendorPaymentsPage() {
         <button
           type="button"
           className="ag-btn ag-btn-ghost"
-          onClick={() => void handleSyncFromErp()}
+          onClick={() => void handleRefresh()}
           disabled={syncing}
         >
           <RefreshCw size={16} />
-          <span>{syncing ? 'Syncing...' : 'Sync from ERP'}</span>
+          <span>{syncing ? 'Refreshing...' : 'Refresh'}</span>
         </button>
       </div>
 
@@ -221,6 +203,13 @@ export function VendorPaymentsPage() {
                 setSearch(e.target.value)
                 setPage(1)
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  setDebouncedSearch(search.trim())
+                  setPage(1)
+                }
+              }}
               placeholder="Search Voucher #, Outlet, Brand, Source, UTR..."
             />
           </div>
@@ -249,15 +238,7 @@ export function VendorPaymentsPage() {
           <p className="ag-muted">No payment records found.</p>
         ) : (
           <>
-          <div
-            ref={tableWrapRef}
-            className={`ag-table-wrap ag-table-wrap-draggable${isDraggingTable ? ' is-dragging' : ''}`}
-            onMouseDown={handleTableMouseDown}
-            onMouseMove={handleTableMouseMove}
-            onMouseUp={stopTableDrag}
-            onMouseLeave={stopTableDrag}
-            onWheel={handleTableWheel}
-          >
+          <div className="ag-table-wrap">
             <table className="ag-table">
               <thead>
                 <tr>

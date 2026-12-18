@@ -91,6 +91,13 @@ export function VendorPosPage() {
                 setSearch(e.target.value)
                 setPage(1)
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  setDebouncedSearch(search.trim())
+                  setPage(1)
+                }
+              }}
             />
           </div>
           <span className="ag-muted" style={{ margin: 0 }}>

@@ -20,6 +20,13 @@ function parseJsonSafely(text: string): unknown {
   }
 }
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') ?? ''
+
+function resolveUrl(path: string): string {
+  if (!API_BASE_URL || /^https?:\/\//i.test(path)) return path
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`
+}
+
 async function executeFetch(path: string, init: RequestInit): Promise<Response> {
   const headers = new Headers(init.headers)
   if (!headers.has('Content-Type') && init.body && !(init.body instanceof FormData)) {
@@ -29,7 +36,7 @@ async function executeFetch(path: string, init: RequestInit): Promise<Response> 
     headers.set('Authorization', `Bearer ${accessToken}`)
   }
 
-  return fetch(path, {
+  return fetch(resolveUrl(path), {
     ...init,
     headers,
     credentials: 'include',

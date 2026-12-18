@@ -532,10 +532,12 @@ body {
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
+  height: 36px;
   border-radius: 9px;
-  padding: 0.55rem 1rem;
+  padding: 0 0.95rem;
   font-size: 0.88rem;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   border: 1px solid transparent;
   transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
@@ -585,7 +587,8 @@ body {
 }
 
 .ag-btn-sm {
-  padding: 0.35rem 0.65rem;
+  height: 32px;
+  padding: 0 0.7rem;
   font-size: 0.8rem;
   border-radius: 7px;
 }
@@ -678,12 +681,20 @@ body {
 .ag-filters select,
 .ag-filters input {
   height: 36px;
-  padding: 0.35rem 0.7rem;
+  padding: 0 0.7rem;
   border: 1px solid var(--ag-border);
   border-radius: 8px;
   font-size: 0.85rem;
   background: #ffffff;
   color: var(--ag-text);
+}
+
+.ag-filters .ag-btn,
+.ag-filters .ag-btn-sm {
+  height: 36px;
+  padding: 0 0.85rem;
+  font-size: 0.85rem;
+  border-radius: 8px;
 }
 
 .ag-table-wrap {
@@ -693,6 +704,12 @@ body {
   border-radius: 10px;
   scrollbar-width: thin;
   scrollbar-color: #cbd5e1 #f1f5f9;
+  cursor: grab;
+}
+
+.ag-table-wrap.is-dragging {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .ag-table-wrap::-webkit-scrollbar {

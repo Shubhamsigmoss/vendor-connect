@@ -19,6 +19,7 @@ interface VendorIndentDto {
   outletName: string
   indentDate: string | null
   remarks: string | null
+  indentStatus?: string
   items: VendorIndentSkuDto[]
 }
 
@@ -81,13 +82,22 @@ export function AvailableIndentsPage() {
                     {ind.remarks ? ` • ${ind.remarks}` : ''}
                   </p>
                 </div>
-                <Link
-                  to={`/vendor/submit-invoice?outletId=${ind.outletId}&indentId=${ind.indentId}`}
-                  className="ag-btn ag-btn-gold ag-btn-sm"
-                >
-                  <PlusCircle size={15} />
-                  <span>Create Invoice</span>
-                </Link>
+                {ind.indentStatus === 'Completed' ? (
+                  <span
+                    className="ag-badge"
+                    style={{ background: '#dcfce7', color: '#166534', borderColor: '#86efac' }}
+                  >
+                    Completed
+                  </span>
+                ) : (
+                  <Link
+                    to={`/vendor/submit-invoice?outletId=${ind.outletId}&indentId=${ind.indentId}`}
+                    className="ag-btn ag-btn-gold ag-btn-sm"
+                  >
+                    <PlusCircle size={15} />
+                    <span>Create Invoice</span>
+                  </Link>
+                )}
               </div>
 
               <div className="ag-table-wrap">

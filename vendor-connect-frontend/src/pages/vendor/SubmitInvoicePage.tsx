@@ -47,6 +47,14 @@ interface InvoiceLineDraft {
   taxPercent: number
 }
 
+function getLocalTodayIso(): string {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
 export function SubmitInvoicePage() {
   const { user } = useAuth()
   const { notify } = usePortalData()
@@ -59,9 +67,11 @@ export function SubmitInvoicePage() {
   const [selectedIndentId, setSelectedIndentId] = useState<string>(searchParams.get('indentId') ?? '')
   const [linkedPoId, setLinkedPoId] = useState<string>(searchParams.get('poId') ?? '')
   const [linkedPoNumber, setLinkedPoNumber] = useState<string>('')
+  const [poOutletId, setPoOutletId] = useState<string>('')
+  const [poLines, setPoLines] = useState<InvoiceLineDraft[]>([])
   const [voucherNo, setVoucherNo] = useState('')
-  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10))
-  const [deliveryDate, setDeliveryDate] = useState(new Date().toISOString().slice(0, 10))
+  const todayIso = getLocalTodayIso()
+  const [invoiceDate, setInvoiceDate] = useState(todayIso)
   const [remarks, setRemarks] = useState('')
   const [priceVarianceReason, setPriceVarianceReason] = useState('')
   const [lines, setLines] = useState<InvoiceLineDraft[]>([])
@@ -123,7 +133,6 @@ export function SubmitInvoicePage() {
       if (!voucherNo.trim() && extracted.invoiceNumber) {
         setVoucherNo(extracted.invoiceNumber)
       }
-      if (extracted.invoiceDate && lines.length === 0) setInvoiceDate(extracted.invoiceDate)
       if (extracted.remarks && !remarks) setRemarks(extracted.remarks)
 
       const extractedItems = extracted.items ?? []
@@ -249,23 +258,25 @@ export function SubmitInvoicePage() {
         setLinkedPoId(String(found.poId))
         setLinkedPoNumber(found.poNumber)
         if (found.outletId) {
-          setSelectedOutletId(String(found.outletId))
+          const poOutStr = String(found.outletId)
+          setPoOutletId(poOutStr)
+          setSelectedOutletId(poOutStr)
         }
         if (found.items.length > 0) {
-          setLines(
-            found.items.map((it) => ({
-              rmId: it.rmId,
-              rmCode: `RM-${it.rmId}`,
-              rmName: it.rmName,
-              uom: 'Unit',
-              requiredQty: it.quantity,
-              pendingQty: it.quantity,
-              quantity: it.quantity,
-              approvedRate: it.rate,
-              unitPrice: it.rate,
-              taxPercent: it.taxPercent,
-            })),
-          )
+          const mappedPoLines: InvoiceLineDraft[] = found.items.map((it) => ({
+            rmId: it.rmId,
+            rmCode: `RM-${it.rmId}`,
+            rmName: it.rmName,
+            uom: 'Unit',
+            requiredQty: it.quantity,
+            pendingQty: it.quantity,
+            quantity: it.quantity,
+            approvedRate: it.rate,
+            unitPrice: it.rate,
+            taxPercent: it.taxPercent,
+          }))
+          setPoLines(mappedPoLines)
+          setLines(mappedPoLines)
         }
       })
       .catch(() => {
@@ -322,7 +333,11 @@ export function SubmitInvoicePage() {
     setSelectedIndentId(indentIdStr)
     const found = indents.find((i) => String(i.indentId) === indentIdStr)
     if (!found) {
-      setLines([])
+      if (linkedPoId && poLines.length > 0 && (!poOutletId || selectedOutletId === poOutletId)) {
+        setLines(poLines)
+      } else {
+        setLines([])
+      }
       return
     }
     setLines(
@@ -437,6 +452,11 @@ export function SubmitInvoicePage() {
       return
     }
 
+    if (invoiceDate !== todayIso) {
+      setInvoiceDate(todayIso)
+      notify('Invoice date must be today’s date.', 'error')
+      return
+    }
     setSubmitting(true)
     try {
       const created = await apiRequest<{ purchaseVoucherId: number }>('/api/vendor/invoices', {
@@ -444,7 +464,7 @@ export function SubmitInvoicePage() {
         body: JSON.stringify({
           voucherNo: voucherNo.trim(),
           invoiceDate,
-          deliveryDate,
+          deliveryDate: invoiceDate,
           outletId: Number(selectedOutletId),
           poId: linkedPoId ? Number(linkedPoId) : selectedIndentId ? Number(selectedIndentId) : null,
           remarks: remarks.trim() || null,
@@ -488,7 +508,15 @@ export function SubmitInvoicePage() {
         </div>
       </div>
 
-      <form className="ag-form" onSubmit={handleSubmit}>
+      <form
+        className="ag-form"
+        onSubmit={handleSubmit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+            e.preventDefault()
+          }
+        }}
+      >
         <section className="ag-card">
           <div className="ag-card-header">
             <h2>1. Invoice &amp; Outlet Details</h2>
@@ -503,9 +531,14 @@ export function SubmitInvoicePage() {
               <select
                 value={selectedOutletId}
                 onChange={(e) => {
-                  setSelectedOutletId(e.target.value)
+                  const nextOutletId = e.target.value
+                  setSelectedOutletId(nextOutletId)
                   setSelectedIndentId('')
-                  setLines([])
+                  if (linkedPoId && poLines.length > 0 && (!poOutletId || nextOutletId === poOutletId)) {
+                    setLines(poLines)
+                  } else {
+                    setLines([])
+                  }
                 }}
                 required
               >
@@ -524,11 +557,15 @@ export function SubmitInvoicePage() {
                 onChange={(e) => handleIndentChange(e.target.value)}
               >
                 <option value="">-- Select Indent --</option>
-                {indents.map((ind) => (
-                  <option key={ind.indentId} value={String(ind.indentId)}>
-                    Indent #{ind.indentId} {ind.indentDate ? `(${ind.indentDate.slice(0, 10)})` : ''}
-                  </option>
-                ))}
+                {indents
+                  .filter((ind) => ind.indentStatus !== 'Completed')
+                  .map((ind) => (
+                    <option key={ind.indentId} value={String(ind.indentId)}>
+                      Indent #{ind.indentId}
+                      {ind.indentDate ? ` (${ind.indentDate.slice(0, 10)})` : ''}
+                      {ind.indentStatus && ind.indentStatus !== 'Open' ? ` — ${ind.indentStatus}` : ''}
+                    </option>
+                  ))}
               </select>
             </div>
             <div className="ag-field">
@@ -545,17 +582,14 @@ export function SubmitInvoicePage() {
               <label>Invoice Date *</label>
               <input
                 type="date"
-                value={invoiceDate}
-                onChange={(e) => setInvoiceDate(e.target.value)}
+                value={todayIso}
+                min={todayIso}
+                max={todayIso}
+                readOnly
+                onChange={() => setInvoiceDate(todayIso)}
+                title="Invoice date is locked to today's date"
+                style={{ backgroundColor: '#f8fafc', cursor: 'not-allowed' }}
                 required
-              />
-            </div>
-            <div className="ag-field">
-              <label>Delivery Date</label>
-              <input
-                type="date"
-                value={deliveryDate}
-                onChange={(e) => setDeliveryDate(e.target.value)}
               />
             </div>
             <div className="ag-field">

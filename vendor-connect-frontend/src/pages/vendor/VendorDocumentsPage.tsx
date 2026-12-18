@@ -72,6 +72,13 @@ export function VendorDocumentsPage() {
                 setSearch(e.target.value)
                 setPage(1)
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  setDebouncedSearch(search.trim())
+                  setPage(1)
+                }
+              }}
               placeholder="Search file name or document type..."
             />
           </div>

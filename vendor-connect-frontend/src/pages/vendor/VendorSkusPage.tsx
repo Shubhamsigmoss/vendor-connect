@@ -138,11 +138,18 @@ export function VendorSkusPage() {
             <Search size={16} />
             <input
               type="text"
-              placeholder="Search SKU code, material name, or RM ID..."
+              placeholder="Search SKU code, material name, or SKU ID..."
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value)
                 setPage(1)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  setDebouncedSearch(search.trim())
+                  setPage(1)
+                }
               }}
             />
           </div>

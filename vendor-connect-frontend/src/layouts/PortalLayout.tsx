@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, Search, Settings, X } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
@@ -49,6 +49,70 @@ export function PortalLayout({ portalLabel, navItems, settingsTo, settingsContro
   const [searchQuery, setSearchQuery] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
   const [roleRecords, setRoleRecords] = useState<SearchEntry[]>([])
+  const contentWrapRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    contentWrapRef.current?.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+    window.scrollTo(0, 0)
+  }, [location.pathname, location.search])
+
+  useEffect(() => {
+    const container = contentWrapRef.current
+    if (!container) return
+
+    let activeWrap: HTMLElement | null = null
+    let startX = 0
+    let startScrollLeft = 0
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      if (target.closest('a, button, input, select, textarea, label')) return
+      const wrap = target.closest('.ag-table-wrap') as HTMLElement | null
+      if (!wrap || wrap.scrollWidth <= wrap.clientWidth) return
+
+      activeWrap = wrap
+      startX = e.pageX - wrap.getBoundingClientRect().left
+      startScrollLeft = wrap.scrollLeft
+      wrap.classList.add('is-dragging')
+    }
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (!activeWrap) return
+      e.preventDefault()
+      const x = e.pageX - activeWrap.getBoundingClientRect().left
+      activeWrap.scrollLeft = startScrollLeft - (x - startX)
+    }
+
+    const onMouseUp = () => {
+      if (!activeWrap) return
+      activeWrap.classList.remove('is-dragging')
+      activeWrap = null
+    }
+
+    const onWheel = (e: WheelEvent) => {
+      const target = e.target as HTMLElement | null
+      const wrap = target?.closest('.ag-table-wrap') as HTMLElement | null
+      if (!wrap || wrap.scrollWidth <= wrap.clientWidth) return
+      if (e.shiftKey && Math.abs(e.deltaY) > 0 && Math.abs(e.deltaX) === 0) {
+        e.preventDefault()
+        wrap.scrollLeft += e.deltaY
+      }
+    }
+
+    container.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', onMouseUp)
+    container.addEventListener('wheel', onWheel, { passive: false })
+
+    return () => {
+      container.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', onMouseUp)
+      container.removeEventListener('wheel', onWheel)
+    }
+  }, [])
   const [userMenuOpen, setUserMenuOpen] = useState(false)
 
   const visibleNavItems = useMemo(
@@ -162,6 +226,14 @@ export function PortalLayout({ portalLabel, navItems, settingsTo, settingsContro
             onFocus={() => setSearchFocused(true)}
             onBlur={() => window.setTimeout(() => setSearchFocused(false), 150)}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && searchResults.length > 0) {
+                e.preventDefault()
+                navigate(searchResults[0].to)
+                setSearchQuery('')
+                setSearchFocused(false)
+              }
+            }}
             placeholder="Search screens or invoices..."
           />
           {searchFocused && searchQuery.trim().length > 0 && (
@@ -280,7 +352,7 @@ export function PortalLayout({ portalLabel, navItems, settingsTo, settingsContro
           </div>
         </aside>
 
-        <div className="ag-content-wrap">
+        <div className="ag-content-wrap" ref={contentWrapRef}>
           <main className="ag-main">{children}</main>
         </div>
       </div>

@@ -90,6 +90,13 @@ export function VendorInvoicesPage() {
                 setSearch(e.target.value)
                 setPage(1)
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  setDebouncedSearch(search.trim())
+                  setPage(1)
+                }
+              }}
               placeholder="Search Invoice / Voucher # or Outlet..."
             />
           </div>

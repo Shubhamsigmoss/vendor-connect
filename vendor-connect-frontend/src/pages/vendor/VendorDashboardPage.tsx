@@ -7,6 +7,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Legend,
   ResponsiveContainer,
   Tooltip,
@@ -149,6 +150,19 @@ export function VendorDashboardPage() {
   const summary = overview?.summary
   const alerts = overview?.alerts
 
+  const invoiceStatusChartData = [
+    { name: 'Submitted', count: summary?.totalInvoicesSubmitted ?? kpis?.totalSupplies ?? 0, color: '#173d35' },
+    { name: 'Pending', count: summary?.pendingProcurementApproval ?? 0, color: '#d97706' },
+    { name: 'Approved', count: summary?.approvedInvoices ?? 0, color: '#1d6f54' },
+    { name: 'Returned', count: summary?.invoicesOnHoldOrRejected ?? 0, color: '#dc2626' },
+    { name: 'Paid', count: summary?.paymentsCompletedCount ?? 0, color: '#0f766e' },
+  ]
+
+  const paymentAmountChartData = [
+    { name: 'Paid', amount: Math.round((summary?.paymentsCompletedAmount ?? kpis?.paidAmount ?? 0) * 100) / 100, color: '#1d6f54' },
+    { name: 'Outstanding', amount: Math.round((summary?.totalOutstandingAmount ?? kpis?.pendingAmount ?? 0) * 100) / 100, color: '#d97706' },
+  ]
+
   return (
     <>
       <div
@@ -186,7 +200,7 @@ export function VendorDashboardPage() {
             value={outletId}
             onChange={(e) => setOutletId(e.target.value)}
             aria-label="Filter by outlet"
-            style={{ maxWidth: 145, padding: '0.42rem 0.6rem', fontSize: '0.84rem' }}
+            style={{ maxWidth: 145 }}
           >
             <option value="">All Outlets</option>
             {outlets.map((o) => (
@@ -200,19 +214,18 @@ export function VendorDashboardPage() {
             value={fromDate}
             onChange={(e) => setFromDate(e.target.value)}
             aria-label="From date"
-            style={{ width: 134, padding: '0.4rem 0.5rem', fontSize: '0.84rem' }}
+            style={{ width: 134 }}
           />
           <input
             type="date"
             value={toDate}
             onChange={(e) => setToDate(e.target.value)}
             aria-label="To date"
-            style={{ width: 134, padding: '0.4rem 0.5rem', fontSize: '0.84rem' }}
+            style={{ width: 134 }}
           />
           <button
             type="submit"
             className="ag-btn ag-btn-primary ag-btn-sm"
-            style={{ whiteSpace: 'nowrap' }}
           >
             Apply
           </button>
@@ -225,7 +238,6 @@ export function VendorDashboardPage() {
             <button
               type="button"
               className="ag-btn ag-btn-ghost ag-btn-sm"
-              style={{ whiteSpace: 'nowrap' }}
               onClick={() => {
                 setOutletId('')
                 setFromDate(todayIso)
@@ -236,7 +248,7 @@ export function VendorDashboardPage() {
               Reset
             </button>
           )}
-          <Link to="/vendor/submit-invoice" className="ag-btn ag-btn-gold" style={{ whiteSpace: 'nowrap', padding: '0.48rem 0.85rem', fontSize: '0.86rem' }}>
+          <Link to="/vendor/submit-invoice" className="ag-btn ag-btn-gold">
             <PlusCircle size={16} />
             <span>Submit Supply</span>
           </Link>
@@ -315,10 +327,10 @@ export function VendorDashboardPage() {
         </div>
       </section>
 
-      {/* Dashboard Summary (8 Plan Metrics) */}
+      {/* Invoice & Payment Summary Bar Charts */}
       <section className="ag-card">
         <div className="ag-card-header">
-          <h2>Dashboard Summary</h2>
+          <h2>Invoice &amp; Payment Breakdown</h2>
           <Link
             to="/vendor/invoices"
             style={{
@@ -335,62 +347,83 @@ export function VendorDashboardPage() {
             <ArrowRight size={14} />
           </Link>
         </div>
-        <div className="ag-kpi-grid">
-          <div className="ag-kpi-card">
+        {loading ? (
+          <p className="ag-muted">Loading breakdown...</p>
+        ) : (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+              gap: '1.25rem',
+              alignItems: 'center',
+            }}
+          >
             <div>
-              <div className="ag-kpi-label">Total Invoices Submitted</div>
-              <div className="ag-kpi-value">{loading ? '—' : summary?.totalInvoicesSubmitted ?? kpis?.totalSupplies ?? 0}</div>
+              <div className="ag-muted" style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.4rem' }}>
+                Invoice Status (Count)
+              </div>
+              <div style={{ width: '100%', height: 220 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={invoiceStatusChartData} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(23, 61, 53, 0.08)" />
+                    <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#4b5563' }} axisLine={false} tickLine={false} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#4b5563' }} axisLine={false} tickLine={false} />
+                    <Tooltip
+                      formatter={(value) => [Number(value ?? 0), 'Invoices']}
+                      contentStyle={{
+                        borderRadius: 8,
+                        border: '1px solid rgba(23, 61, 53, 0.12)',
+                        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.06)',
+                      }}
+                    />
+                    <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={44}>
+                      {invoiceStatusChartData.map((entry) => (
+                        <Cell key={entry.name} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
             </div>
-          </div>
-          <div className="ag-kpi-card">
+
             <div>
-              <div className="ag-kpi-label">Pending Procurement Approval</div>
-              <div className="ag-kpi-value">{loading ? '—' : summary?.pendingProcurementApproval ?? 0}</div>
-            </div>
-          </div>
-          <div className="ag-kpi-card">
-            <div>
-              <div className="ag-kpi-label">Pending Goods Receipt Verification</div>
-              <div className="ag-kpi-value">{loading ? '—' : summary?.pendingGoodsReceiptVerification ?? 0}</div>
-            </div>
-          </div>
-          <div className="ag-kpi-card">
-            <div>
-              <div className="ag-kpi-label">Pending Accounts Processing</div>
-              <div className="ag-kpi-value">{loading ? '—' : summary?.pendingAccountsProcessing ?? 0}</div>
-            </div>
-          </div>
-          <div className="ag-kpi-card">
-            <div>
-              <div className="ag-kpi-label">Approved Invoices</div>
-              <div className="ag-kpi-value">{loading ? '—' : summary?.approvedInvoices ?? 0}</div>
-            </div>
-          </div>
-          <div className="ag-kpi-card">
-            <div>
-              <div className="ag-kpi-label">Invoices on Hold / Rejected</div>
-              <div className="ag-kpi-value">{loading ? '—' : summary?.invoicesOnHoldOrRejected ?? 0}</div>
-            </div>
-          </div>
-          <div className="ag-kpi-card">
-            <div>
-              <div className="ag-kpi-label">Total Outstanding Amount</div>
-              <div className="ag-kpi-value">
-                {loading ? '—' : `₹${(summary?.totalOutstandingAmount ?? kpis?.pendingAmount ?? 0).toLocaleString('en-IN')}`}
+              <div className="ag-muted" style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.4rem' }}>
+                Payment Summary (Paid vs Outstanding)
+              </div>
+              <div style={{ width: '100%', height: 220 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={paymentAmountChartData} margin={{ top: 8, right: 12, left: 4, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(23, 61, 53, 0.08)" />
+                    <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#4b5563' }} axisLine={false} tickLine={false} />
+                    <YAxis
+                      tickFormatter={formatCompactCurrency}
+                      tick={{ fontSize: 12, fill: '#4b5563' }}
+                      axisLine={false}
+                      tickLine={false}
+                      width={56}
+                    />
+                    <Tooltip
+                      formatter={(value) => [
+                        `₹${Number(value ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`,
+                        'Amount',
+                      ]}
+                      contentStyle={{
+                        borderRadius: 8,
+                        border: '1px solid rgba(23, 61, 53, 0.12)',
+                        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.06)',
+                      }}
+                    />
+                    <Bar dataKey="amount" radius={[6, 6, 0, 0]} maxBarSize={56}>
+                      {paymentAmountChartData.map((entry) => (
+                        <Cell key={entry.name} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
             </div>
           </div>
-          <div className="ag-kpi-card">
-            <div>
-              <div className="ag-kpi-label">Payments Completed</div>
-              <div className="ag-kpi-value">
-                {loading
-                  ? '—'
-                  : `${summary?.paymentsCompletedCount ?? 0} (₹${(summary?.paymentsCompletedAmount ?? kpis?.paidAmount ?? 0).toLocaleString('en-IN')})`}
-              </div>
-            </div>
-          </div>
-        </div>
+        )}
       </section>
 
       {/* Top Section: Revenues & POs Chart */}
