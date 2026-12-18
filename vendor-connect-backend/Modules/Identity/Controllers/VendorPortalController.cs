@@ -85,19 +85,30 @@ public sealed class VendorPortalController(
     }
 
     [HttpGet("indents")]
-    public async Task<IActionResult> GetAvailableIndents([FromQuery] int? outletId, CancellationToken ct)
+    public async Task<IActionResult> GetAvailableIndents(
+        [FromQuery] int? outletId,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        CancellationToken ct = default)
     {
         var vendorId = GetVendorId();
-        if (!vendorId.HasValue) return Ok(Array.Empty<VendorIndentDto>());
-        return Ok(await vendorService.GetAvailableIndentsAsync(vendorId.Value, outletId, ct));
+        if (!vendorId.HasValue)
+            return Ok(new PagedResult<VendorIndentDto>(Array.Empty<VendorIndentDto>(), 0, page, pageSize, 1));
+        return Ok(await vendorService.GetAvailableIndentsPagedAsync(vendorId.Value, outletId, page, pageSize, ct));
     }
 
     [HttpGet("invoices")]
-    public async Task<IActionResult> GetInvoices(CancellationToken ct)
+    public async Task<IActionResult> GetInvoices(
+        [FromQuery] string? search,
+        [FromQuery] string? status,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        CancellationToken ct = default)
     {
         var vendorId = GetVendorId();
-        if (!vendorId.HasValue) return Ok(Array.Empty<VendorInvoiceDto>());
-        return Ok(await vendorService.GetInvoicesAsync(vendorId.Value, ct));
+        if (!vendorId.HasValue)
+            return Ok(new PagedResult<VendorInvoiceDto>(Array.Empty<VendorInvoiceDto>(), 0, page, pageSize, 1));
+        return Ok(await vendorService.GetInvoicesPagedAsync(vendorId.Value, search, status, page, pageSize, ct));
     }
 
     [HttpGet("invoices/{id:long}")]
@@ -125,19 +136,28 @@ public sealed class VendorPortalController(
     }
 
     [HttpGet("grn-status")]
-    public async Task<IActionResult> GetGrnStatus(CancellationToken ct)
+    public async Task<IActionResult> GetGrnStatus(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        CancellationToken ct = default)
     {
         var vendorId = GetVendorId();
-        if (!vendorId.HasValue) return Ok(Array.Empty<VendorGrnStatusDto>());
-        return Ok(await vendorService.GetGrnStatusAsync(vendorId.Value, ct));
+        if (!vendorId.HasValue)
+            return Ok(new PagedResult<VendorGrnStatusDto>(Array.Empty<VendorGrnStatusDto>(), 0, page, pageSize, 1));
+        return Ok(await vendorService.GetGrnStatusPagedAsync(vendorId.Value, page, pageSize, ct));
     }
 
     [HttpGet("documents")]
-    public async Task<IActionResult> GetDocuments(CancellationToken ct)
+    public async Task<IActionResult> GetDocuments(
+        [FromQuery] string? search,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        CancellationToken ct = default)
     {
         var vendorId = GetVendorId();
-        if (!vendorId.HasValue) return Ok(Array.Empty<VendorDocumentDto>());
-        return Ok(await vendorService.GetDocumentsAsync(vendorId.Value, ct));
+        if (!vendorId.HasValue)
+            return Ok(new PagedResult<VendorDocumentDto>(Array.Empty<VendorDocumentDto>(), 0, page, pageSize, 1));
+        return Ok(await vendorService.GetDocumentsPagedAsync(vendorId.Value, search, page, pageSize, ct));
     }
 
     [HttpPost("invoices/{id:long}/document")]
@@ -226,11 +246,25 @@ public sealed class VendorPortalController(
     }
 
     [HttpGet("payments")]
-    public async Task<IActionResult> GetPayments(CancellationToken ct)
+    public async Task<IActionResult> GetPayments(
+        [FromQuery] string? search,
+        [FromQuery] string? status,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        CancellationToken ct = default)
     {
         var vendorId = GetVendorId();
-        if (!vendorId.HasValue) return Ok(Array.Empty<VendorPaymentDto>());
-        return Ok(await vendorService.GetPaymentsAsync(vendorId.Value, ct));
+        if (!vendorId.HasValue)
+        {
+            return Ok(new VendorPaymentsPagedDto(
+                Array.Empty<VendorPaymentDto>(),
+                0,
+                page,
+                pageSize,
+                1,
+                new VendorPaymentSummaryDto(0m, 0m, 0m)));
+        }
+        return Ok(await vendorService.GetPaymentsPagedAsync(vendorId.Value, search, status, page, pageSize, ct));
     }
 
     [HttpGet("payments/{id:long}/transactions")]
@@ -242,19 +276,30 @@ public sealed class VendorPortalController(
     }
 
     [HttpGet("pos")]
-    public async Task<IActionResult> GetPurchaseOrders(CancellationToken ct)
+    public async Task<IActionResult> GetPurchaseOrders(
+        [FromQuery] string? search,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        CancellationToken ct = default)
     {
         var vendorId = GetVendorId();
-        if (!vendorId.HasValue) return Ok(Array.Empty<VendorPurchaseOrderDto>());
-        return Ok(await vendorService.GetPurchaseOrdersAsync(vendorId.Value, ct));
+        if (!vendorId.HasValue)
+            return Ok(new PagedResult<VendorPurchaseOrderDto>(Array.Empty<VendorPurchaseOrderDto>(), 0, page, pageSize, 1));
+        return Ok(await vendorService.GetPurchaseOrdersPagedAsync(vendorId.Value, search, page, pageSize, ct));
     }
 
     [HttpGet("skus")]
-    public async Task<IActionResult> GetSkus([FromQuery] int? outletId, CancellationToken ct)
+    public async Task<IActionResult> GetSkus(
+        [FromQuery] int? outletId,
+        [FromQuery] string? search,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        CancellationToken ct = default)
     {
         var vendorId = GetVendorId();
-        if (!vendorId.HasValue) return Ok(Array.Empty<VendorSkuDto>());
-        return Ok(await vendorService.GetVendorSkusAsync(vendorId.Value, outletId, ct));
+        if (!vendorId.HasValue)
+            return Ok(new PagedResult<VendorSkuDto>(Array.Empty<VendorSkuDto>(), 0, page, pageSize, 1));
+        return Ok(await vendorService.GetVendorSkusPagedAsync(vendorId.Value, outletId, search, page, pageSize, ct));
     }
 
     [HttpGet("dashboard-overview")]

@@ -12,7 +12,9 @@ public sealed record VendorIndentSkuDto(
     string RmName,
     decimal RequiredQty,
     decimal? ApprovedRate,
-    decimal TaxPercent);
+    decimal TaxPercent,
+    string Uom = "Unit",
+    decimal PendingQty = 0m);
 
 public sealed record VendorIndentDto(
     int IndentId,
@@ -20,7 +22,8 @@ public sealed record VendorIndentDto(
     string OutletName,
     DateTime? IndentDate,
     string? Remarks,
-    IReadOnlyList<VendorIndentSkuDto> Items);
+    IReadOnlyList<VendorIndentSkuDto> Items,
+    string IndentStatus = "Open");
 
 public sealed record VendorInvoiceDto(
     long PurchaseVoucherId,
@@ -88,7 +91,9 @@ public sealed record CreateVendorInvoiceRequest(
     int? PoId,
     string? Remarks,
     IReadOnlyList<CreateVendorInvoiceItemRequest> Items,
-    string? PriceVarianceReason = null);
+    string? PriceVarianceReason = null,
+    string? DeliveryDate = null,
+    bool AllowQtyException = false);
 
 public sealed record BrandDto(
     int BrandId,
@@ -181,3 +186,23 @@ public sealed record VendorSyncResultDto(
     int SyncedItems,
     int SyncedPayments,
     DateTime SyncedAtUtc);
+
+public sealed record PagedResult<T>(
+    IReadOnlyList<T> Items,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages);
+
+public sealed record VendorPaymentSummaryDto(
+    decimal TotalInvoiced,
+    decimal TotalPaid,
+    decimal TotalOutstanding);
+
+public sealed record VendorPaymentsPagedDto(
+    IReadOnlyList<VendorPaymentDto> Items,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages,
+    VendorPaymentSummaryDto Summary);
