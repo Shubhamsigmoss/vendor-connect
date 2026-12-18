@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ChevronDown, ChevronRight, ClipboardList, PlusCircle, Search } from 'lucide-react'
 import { Pagination } from '../../components/common/Pagination'
-import { apiRequest } from '../../services/api'
+import { apiRequest, buildQuery, type PagedResult } from '../../services/api'
 
 interface VendorPoItem {
   poItemId: number
@@ -33,20 +33,34 @@ interface VendorPo {
 export function VendorPosPage() {
   const navigate = useNavigate()
   const [pos, setPos] = useState<VendorPo[]>([])
+  const [totalCount, setTotalCount] = useState(0)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [expandedId, setExpandedId] = useState<number | null>(null)
 
   useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250)
+    return () => clearTimeout(timer)
+  }, [search])
+
+  useEffect(() => {
     let active = true
-    apiRequest<VendorPo[]>('/api/vendor/pos')
-      .then((data) => {
-        if (active) setPos(data)
+    setLoading(true)
+    apiRequest<PagedResult<VendorPo>>(
+      `/api/vendor/pos${buildQuery({ search: debouncedSearch, page, pageSize })}`,
+    )
+      .then((res) => {
+        if (!active) return
+        setPos(res.items)
+        setTotalCount(res.totalCount)
       })
       .catch(() => {
-        if (active) setPos([])
+        if (!active) return
+        setPos([])
+        setTotalCount(0)
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -54,23 +68,7 @@ export function VendorPosPage() {
     return () => {
       active = false
     }
-  }, [])
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    if (!q) return pos
-    return pos.filter(
-      (p) =>
-        p.poNumber.toLowerCase().includes(q) ||
-        p.outletName.toLowerCase().includes(q) ||
-        p.poStatus.toLowerCase().includes(q),
-    )
-  }, [pos, search])
-
-  const paginatedPos = useMemo(() => {
-    const start = (page - 1) * pageSize
-    return filtered.slice(start, start + pageSize)
-  }, [filtered, page, pageSize])
+  }, [debouncedSearch, page, pageSize])
 
   return (
     <>
@@ -96,13 +94,13 @@ export function VendorPosPage() {
             />
           </div>
           <span className="ag-muted" style={{ margin: 0 }}>
-            {filtered.length} PO{filtered.length === 1 ? '' : 's'}
+            {totalCount} PO{totalCount === 1 ? '' : 's'}
           </span>
         </div>
 
         {loading ? (
           <p className="ag-muted">Loading purchase orders...</p>
-        ) : filtered.length === 0 ? (
+        ) : pos.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '2rem 1rem', color: 'var(--ag-muted)' }}>
             <ClipboardList size={28} />
             <p className="ag-muted">No purchase orders found.</p>
@@ -125,7 +123,7 @@ export function VendorPosPage() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedPos.map((po) => {
+                {pos.map((po) => {
                   const isOpen = expandedId === po.poId
                   return (
                     <Fragment key={po.poId}>
@@ -226,7 +224,7 @@ export function VendorPosPage() {
           <Pagination
             page={page}
             pageSize={pageSize}
-            totalItems={filtered.length}
+            totalItems={totalCount}
             onPageChange={setPage}
             onPageSizeChange={(size) => {
               setPageSize(size)

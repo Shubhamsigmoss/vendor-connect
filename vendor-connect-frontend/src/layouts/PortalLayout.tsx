@@ -70,8 +70,10 @@ export function PortalLayout({ portalLabel, navItems, settingsTo, settingsContro
 
       if (isVendor && hasControl('vendor.invoices')) {
         try {
-          const invs = await apiRequest<VendorInvoiceSearchItem[]>('/api/vendor/invoices')
-          for (const inv of invs) {
+          const res = await apiRequest<{ items: VendorInvoiceSearchItem[] }>(
+            '/api/vendor/invoices?page=1&pageSize=50',
+          )
+          for (const inv of res.items) {
             entries.push({
               id: `ven-i-${inv.purchaseVoucherId}`,
               title: inv.voucherNo,

@@ -64,6 +64,17 @@ interface DashboardOverview {
     paidAmount: number
     pendingAmount: number
   }
+  summary?: {
+    totalInvoicesSubmitted: number
+    pendingProcurementApproval: number
+    pendingGoodsReceiptVerification: number
+    pendingAccountsProcessing: number
+    approvedInvoices: number
+    invoicesOnHoldOrRejected: number
+    totalOutstandingAmount: number
+    paymentsCompletedCount: number
+    paymentsCompletedAmount: number
+  }
   alerts?: {
     openPosCount: number
     returnedSuppliesCount: number
@@ -90,10 +101,16 @@ const formatCompactCurrency = (value: number) => {
 
 export function VendorDashboardPage() {
   const { user } = useAuth()
+  const todayIso = new Date().toISOString().slice(0, 10)
   const [outlets, setOutlets] = useState<VendorOutlet[]>([])
   const [outletId, setOutletId] = useState('')
-  const [fromDate, setFromDate] = useState('')
-  const [toDate, setToDate] = useState('')
+  const [fromDate, setFromDate] = useState(todayIso)
+  const [toDate, setToDate] = useState(todayIso)
+  const [appliedFilters, setAppliedFilters] = useState({
+    outletId: '',
+    fromDate: todayIso,
+    toDate: todayIso,
+  })
   const [overview, setOverview] = useState<DashboardOverview | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -108,9 +125,9 @@ export function VendorDashboardPage() {
     setLoading(true)
 
     const params = new URLSearchParams()
-    if (outletId) params.set('outletId', outletId)
-    if (fromDate) params.set('fromDate', fromDate)
-    if (toDate) params.set('toDate', toDate)
+    if (appliedFilters.outletId) params.set('outletId', appliedFilters.outletId)
+    if (appliedFilters.fromDate) params.set('fromDate', appliedFilters.fromDate)
+    if (appliedFilters.toDate) params.set('toDate', appliedFilters.toDate)
     const qs = params.toString()
 
     apiRequest<DashboardOverview>(`/api/vendor/dashboard-overview${qs ? `?${qs}` : ''}`)
@@ -126,20 +143,51 @@ export function VendorDashboardPage() {
     return () => {
       active = false
     }
-  }, [fromDate, outletId, toDate])
+  }, [appliedFilters])
 
   const kpis = overview?.kpis
+  const summary = overview?.summary
   const alerts = overview?.alerts
 
   return (
     <>
-      <div className="ag-page-header">
-        <div>
-          <h1>{overview?.vendorName || user?.vendorName || user?.fullName || 'Vendor Dashboard'}</h1>
-          <p className="ag-muted">Overview of your purchase orders, supplies, and approved items.</p>
+      <div
+        className="ag-page-header"
+        style={{
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.75rem',
+          flexWrap: 'nowrap',
+        }}
+      >
+        <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+          <h1 style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {overview?.vendorName || user?.vendorName || user?.fullName || 'Vendor Dashboard'}
+          </h1>
+          <p className="ag-muted" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            Overview of your purchase orders, supplies, and approved items.
+          </p>
         </div>
-        <div className="ag-filters">
-          <select value={outletId} onChange={(e) => setOutletId(e.target.value)} aria-label="Filter by outlet">
+        <form
+          className="ag-filters"
+          onSubmit={(e) => {
+            e.preventDefault()
+            setAppliedFilters({ outletId, fromDate, toDate })
+          }}
+          style={{
+            flex: '0 0 auto',
+            flexWrap: 'nowrap',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+            gap: '0.45rem',
+          }}
+        >
+          <select
+            value={outletId}
+            onChange={(e) => setOutletId(e.target.value)}
+            aria-label="Filter by outlet"
+            style={{ maxWidth: 145, padding: '0.42rem 0.6rem', fontSize: '0.84rem' }}
+          >
             <option value="">All Outlets</option>
             {outlets.map((o) => (
               <option key={o.outletId} value={String(o.outletId)}>
@@ -147,26 +195,52 @@ export function VendorDashboardPage() {
               </option>
             ))}
           </select>
-          <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} aria-label="From date" />
-          <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} aria-label="To date" />
-          {(outletId || fromDate || toDate) && (
+          <input
+            type="date"
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+            aria-label="From date"
+            style={{ width: 134, padding: '0.4rem 0.5rem', fontSize: '0.84rem' }}
+          />
+          <input
+            type="date"
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+            aria-label="To date"
+            style={{ width: 134, padding: '0.4rem 0.5rem', fontSize: '0.84rem' }}
+          />
+          <button
+            type="submit"
+            className="ag-btn ag-btn-primary ag-btn-sm"
+            style={{ whiteSpace: 'nowrap' }}
+          >
+            Apply
+          </button>
+          {(outletId ||
+            fromDate !== todayIso ||
+            toDate !== todayIso ||
+            appliedFilters.outletId ||
+            appliedFilters.fromDate !== todayIso ||
+            appliedFilters.toDate !== todayIso) && (
             <button
               type="button"
               className="ag-btn ag-btn-ghost ag-btn-sm"
+              style={{ whiteSpace: 'nowrap' }}
               onClick={() => {
                 setOutletId('')
-                setFromDate('')
-                setToDate('')
+                setFromDate(todayIso)
+                setToDate(todayIso)
+                setAppliedFilters({ outletId: '', fromDate: todayIso, toDate: todayIso })
               }}
             >
               Reset
             </button>
           )}
-          <Link to="/vendor/submit-invoice" className="ag-btn ag-btn-gold">
-            <PlusCircle size={18} />
+          <Link to="/vendor/submit-invoice" className="ag-btn ag-btn-gold" style={{ whiteSpace: 'nowrap', padding: '0.48rem 0.85rem', fontSize: '0.86rem' }}>
+            <PlusCircle size={16} />
             <span>Submit Supply</span>
           </Link>
-        </div>
+        </form>
       </div>
 
       {/* Quick Alerts */}
@@ -237,6 +311,84 @@ export function VendorDashboardPage() {
           </div>
           <div className="ag-kpi-icon">
             <IndianRupee size={18} />
+          </div>
+        </div>
+      </section>
+
+      {/* Dashboard Summary (8 Plan Metrics) */}
+      <section className="ag-card">
+        <div className="ag-card-header">
+          <h2>Dashboard Summary</h2>
+          <Link
+            to="/vendor/invoices"
+            style={{
+              color: 'var(--ag-secondary)',
+              fontWeight: 600,
+              fontSize: '0.84rem',
+              textDecoration: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.3rem',
+            }}
+          >
+            <span>View All Invoices</span>
+            <ArrowRight size={14} />
+          </Link>
+        </div>
+        <div className="ag-kpi-grid">
+          <div className="ag-kpi-card">
+            <div>
+              <div className="ag-kpi-label">Total Invoices Submitted</div>
+              <div className="ag-kpi-value">{loading ? '—' : summary?.totalInvoicesSubmitted ?? kpis?.totalSupplies ?? 0}</div>
+            </div>
+          </div>
+          <div className="ag-kpi-card">
+            <div>
+              <div className="ag-kpi-label">Pending Procurement Approval</div>
+              <div className="ag-kpi-value">{loading ? '—' : summary?.pendingProcurementApproval ?? 0}</div>
+            </div>
+          </div>
+          <div className="ag-kpi-card">
+            <div>
+              <div className="ag-kpi-label">Pending Goods Receipt Verification</div>
+              <div className="ag-kpi-value">{loading ? '—' : summary?.pendingGoodsReceiptVerification ?? 0}</div>
+            </div>
+          </div>
+          <div className="ag-kpi-card">
+            <div>
+              <div className="ag-kpi-label">Pending Accounts Processing</div>
+              <div className="ag-kpi-value">{loading ? '—' : summary?.pendingAccountsProcessing ?? 0}</div>
+            </div>
+          </div>
+          <div className="ag-kpi-card">
+            <div>
+              <div className="ag-kpi-label">Approved Invoices</div>
+              <div className="ag-kpi-value">{loading ? '—' : summary?.approvedInvoices ?? 0}</div>
+            </div>
+          </div>
+          <div className="ag-kpi-card">
+            <div>
+              <div className="ag-kpi-label">Invoices on Hold / Rejected</div>
+              <div className="ag-kpi-value">{loading ? '—' : summary?.invoicesOnHoldOrRejected ?? 0}</div>
+            </div>
+          </div>
+          <div className="ag-kpi-card">
+            <div>
+              <div className="ag-kpi-label">Total Outstanding Amount</div>
+              <div className="ag-kpi-value">
+                {loading ? '—' : `₹${(summary?.totalOutstandingAmount ?? kpis?.pendingAmount ?? 0).toLocaleString('en-IN')}`}
+              </div>
+            </div>
+          </div>
+          <div className="ag-kpi-card">
+            <div>
+              <div className="ag-kpi-label">Payments Completed</div>
+              <div className="ag-kpi-value">
+                {loading
+                  ? '—'
+                  : `${summary?.paymentsCompletedCount ?? 0} (₹${(summary?.paymentsCompletedAmount ?? kpis?.paidAmount ?? 0).toLocaleString('en-IN')})`}
+              </div>
+            </div>
           </div>
         </div>
       </section>

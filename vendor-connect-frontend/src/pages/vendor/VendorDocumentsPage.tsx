@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FileText, Search } from 'lucide-react'
 import { Pagination } from '../../components/common/Pagination'
-import { apiRequest } from '../../services/api'
+import { apiRequest, buildQuery, type PagedResult } from '../../services/api'
 
 interface VendorDocumentApi {
   source: string
@@ -16,34 +16,41 @@ interface VendorDocumentApi {
 
 export function VendorDocumentsPage() {
   const [docs, setDocs] = useState<VendorDocumentApi[]>([])
+  const [totalCount, setTotalCount] = useState(0)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
 
   useEffect(() => {
-    apiRequest<VendorDocumentApi[]>('/api/vendor/documents')
-      .then(setDocs)
-      .catch(() => setDocs([]))
-      .finally(() => setLoading(false))
-  }, [])
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250)
+    return () => clearTimeout(timer)
+  }, [search])
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return docs.filter((d) => {
-      return (
-        !q ||
-        d.fileName.toLowerCase().includes(q) ||
-        d.documentType.toLowerCase().includes(q) ||
-        d.source.toLowerCase().includes(q)
-      )
-    })
-  }, [docs, search])
-
-  const paginatedDocs = useMemo(() => {
-    const start = (page - 1) * pageSize
-    return filtered.slice(start, start + pageSize)
-  }, [filtered, page, pageSize])
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    apiRequest<PagedResult<VendorDocumentApi>>(
+      `/api/vendor/documents${buildQuery({ search: debouncedSearch, page, pageSize })}`,
+    )
+      .then((res) => {
+        if (!active) return
+        setDocs(res.items)
+        setTotalCount(res.totalCount)
+      })
+      .catch(() => {
+        if (!active) return
+        setDocs([])
+        setTotalCount(0)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [debouncedSearch, page, pageSize])
 
   return (
     <>
@@ -72,7 +79,7 @@ export function VendorDocumentsPage() {
 
         {loading ? (
           <p className="ag-muted">Loading documents...</p>
-        ) : filtered.length === 0 ? (
+        ) : docs.length === 0 ? (
           <p className="ag-muted">No documents found.</p>
         ) : (
           <>
@@ -88,7 +95,7 @@ export function VendorDocumentsPage() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedDocs.map((doc) => (
+                {docs.map((doc) => (
                   <tr key={`${doc.source}-${doc.documentId}`}>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -108,7 +115,7 @@ export function VendorDocumentsPage() {
           <Pagination
             page={page}
             pageSize={pageSize}
-            totalItems={filtered.length}
+            totalItems={totalCount}
             onPageChange={setPage}
             onPageSizeChange={(size) => {
               setPageSize(size)

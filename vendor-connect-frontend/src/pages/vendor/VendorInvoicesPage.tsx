@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Eye, PlusCircle, Search } from 'lucide-react'
+import { Pagination } from '../../components/common/Pagination'
 import { StatusBadge } from '../../components/common/StatusBadge'
-import { apiRequest } from '../../services/api'
+import { apiRequest, buildQuery, type PagedResult } from '../../services/api'
 
 interface VendorInvoiceApi {
   purchaseVoucherId: number
@@ -21,37 +22,49 @@ interface VendorInvoiceApi {
   createdAt: string | null
 }
 
-const PAGE_SIZE = 10
-
 export function VendorInvoicesPage() {
   const [invoices, setInvoices] = useState<VendorInvoiceApi[]>([])
+  const [totalCount, setTotalCount] = useState(0)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
 
   useEffect(() => {
-    apiRequest<VendorInvoiceApi[]>('/api/vendor/invoices')
-      .then(setInvoices)
-      .catch(() => setInvoices([]))
-      .finally(() => setLoading(false))
-  }, [])
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250)
+    return () => clearTimeout(timer)
+  }, [search])
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return invoices.filter((inv) => {
-      const matchesSearch =
-        !q ||
-        inv.voucherNo.toLowerCase().includes(q) ||
-        inv.outletName.toLowerCase().includes(q)
-      const matchesStatus = statusFilter === 'ALL' || inv.status === statusFilter
-      return matchesSearch && matchesStatus
-    })
-  }, [invoices, search, statusFilter])
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const safePage = Math.min(page, totalPages)
-  const paginated = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    apiRequest<PagedResult<VendorInvoiceApi>>(
+      `/api/vendor/invoices${buildQuery({
+        search: debouncedSearch,
+        status: statusFilter !== 'ALL' ? statusFilter : undefined,
+        page,
+        pageSize,
+      })}`,
+    )
+      .then((res) => {
+        if (!active) return
+        setInvoices(res.items)
+        setTotalCount(res.totalCount)
+      })
+      .catch(() => {
+        if (!active) return
+        setInvoices([])
+        setTotalCount(0)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [debouncedSearch, statusFilter, page, pageSize])
 
   return (
     <>
@@ -99,7 +112,7 @@ export function VendorInvoicesPage() {
 
         {loading ? (
           <p className="ag-muted">Loading invoices...</p>
-        ) : paginated.length === 0 ? (
+        ) : invoices.length === 0 ? (
           <p className="ag-muted" style={{ padding: '1.5rem 0', textAlign: 'center' }}>
             No invoices found.
           </p>
@@ -117,7 +130,7 @@ export function VendorInvoicesPage() {
                 </tr>
               </thead>
               <tbody>
-                {paginated.map((inv) => (
+                {invoices.map((inv) => (
                   <tr key={inv.purchaseVoucherId}>
                     <td>
                       <strong>{inv.voucherNo}</strong>
@@ -144,32 +157,16 @@ export function VendorInvoicesPage() {
           </div>
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1rem' }}>
-          <span className="ag-muted">
-            Showing {paginated.length} of {filtered.length} invoices
-          </span>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button
-              type="button"
-              className="ag-btn ag-btn-ghost ag-btn-sm"
-              disabled={safePage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              Previous
-            </button>
-            <span className="ag-muted" style={{ alignSelf: 'center' }}>
-              Page {safePage} / {totalPages}
-            </span>
-            <button
-              type="button"
-              className="ag-btn ag-btn-ghost ag-btn-sm"
-              disabled={safePage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            >
-              Next
-            </button>
-          </div>
-        </div>
+        <Pagination
+          page={page}
+          pageSize={pageSize}
+          totalItems={totalCount}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size)
+            setPage(1)
+          }}
+        />
       </section>
     </>
   )

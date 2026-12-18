@@ -67,6 +67,25 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   return data as T
 }
 
+export interface PagedResult<T> {
+  items: T[]
+  totalCount: number
+  page: number
+  pageSize: number
+  totalPages: number
+}
+
+export function buildQuery(params: Record<string, string | number | undefined | null>): string {
+  const qs = new URLSearchParams()
+  for (const [key, val] of Object.entries(params)) {
+    if (val !== undefined && val !== null && val !== '') {
+      qs.set(key, String(val))
+    }
+  }
+  const str = qs.toString()
+  return str ? `?${str}` : ''
+}
+
 export async function refreshSession(): Promise<LoginResponse> {
   if (!refreshInFlight) {
     refreshInFlight = apiRequest<LoginResponse>('/api/auth/refresh', {

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PlusCircle } from 'lucide-react'
 import { Pagination } from '../../components/common/Pagination'
-import { apiRequest } from '../../services/api'
+import { apiRequest, buildQuery, type PagedResult } from '../../services/api'
 
 interface VendorIndentSkuDto {
   rmId: number
@@ -24,21 +24,32 @@ interface VendorIndentDto {
 
 export function AvailableIndentsPage() {
   const [indents, setIndents] = useState<VendorIndentDto[]>([])
+  const [totalCount, setTotalCount] = useState(0)
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
 
-  const paginatedIndents = useMemo(() => {
-    const start = (page - 1) * pageSize
-    return indents.slice(start, start + pageSize)
-  }, [indents, page, pageSize])
-
   useEffect(() => {
-    apiRequest<VendorIndentDto[]>('/api/vendor/indents')
-      .then(setIndents)
-      .catch(() => setIndents([]))
-      .finally(() => setLoading(false))
-  }, [])
+    let active = true
+    setLoading(true)
+    apiRequest<PagedResult<VendorIndentDto>>(`/api/vendor/indents${buildQuery({ page, pageSize })}`)
+      .then((res) => {
+        if (!active) return
+        setIndents(res.items)
+        setTotalCount(res.totalCount)
+      })
+      .catch(() => {
+        if (!active) return
+        setIndents([])
+        setTotalCount(0)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [page, pageSize])
 
   return (
     <>
@@ -59,7 +70,7 @@ export function AvailableIndentsPage() {
         </section>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {paginatedIndents.map((ind) => (
+          {indents.map((ind) => (
             <section key={ind.indentId} className="ag-card">
               <div className="ag-card-header">
                 <div>
@@ -112,7 +123,7 @@ export function AvailableIndentsPage() {
           <Pagination
             page={page}
             pageSize={pageSize}
-            totalItems={indents.length}
+            totalItems={totalCount}
             onPageChange={setPage}
             onPageSizeChange={(size) => {
               setPageSize(size)

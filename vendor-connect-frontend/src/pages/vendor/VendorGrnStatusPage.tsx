@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Pagination } from '../../components/common/Pagination'
 import { StatusBadge } from '../../components/common/StatusBadge'
-import { apiRequest } from '../../services/api'
+import { apiRequest, buildQuery, type PagedResult } from '../../services/api'
 
 interface VendorGrnStatusApi {
   purchaseVoucherId: number
@@ -17,21 +17,32 @@ interface VendorGrnStatusApi {
 
 export function VendorGrnStatusPage() {
   const [grns, setGrns] = useState<VendorGrnStatusApi[]>([])
+  const [totalCount, setTotalCount] = useState(0)
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
 
-  const paginatedGrns = useMemo(() => {
-    const start = (page - 1) * pageSize
-    return grns.slice(start, start + pageSize)
-  }, [grns, page, pageSize])
-
   useEffect(() => {
-    apiRequest<VendorGrnStatusApi[]>('/api/vendor/grn-status')
-      .then(setGrns)
-      .catch(() => setGrns([]))
-      .finally(() => setLoading(false))
-  }, [])
+    let active = true
+    setLoading(true)
+    apiRequest<PagedResult<VendorGrnStatusApi>>(`/api/vendor/grn-status${buildQuery({ page, pageSize })}`)
+      .then((res) => {
+        if (!active) return
+        setGrns(res.items)
+        setTotalCount(res.totalCount)
+      })
+      .catch(() => {
+        if (!active) return
+        setGrns([])
+        setTotalCount(0)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [page, pageSize])
 
   return (
     <>
@@ -63,7 +74,7 @@ export function VendorGrnStatusPage() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedGrns.map((g) => (
+                {grns.map((g) => (
                   <tr key={g.purchaseVoucherId}>
                     <td>
                       <strong>{g.voucherNo}</strong>
@@ -84,7 +95,7 @@ export function VendorGrnStatusPage() {
           <Pagination
             page={page}
             pageSize={pageSize}
-            totalItems={grns.length}
+            totalItems={totalCount}
             onPageChange={setPage}
             onPageSizeChange={(size) => {
               setPageSize(size)

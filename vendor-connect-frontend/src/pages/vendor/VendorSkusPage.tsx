@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Download, Package, Search } from 'lucide-react'
 import { Pagination } from '../../components/common/Pagination'
-import { apiRequest } from '../../services/api'
+import { apiRequest, buildQuery, type PagedResult } from '../../services/api'
 
 interface VendorOutlet {
   outletId: number
@@ -47,12 +47,20 @@ function exportSkusCsv(rows: VendorSku[]) {
 
 export function VendorSkusPage() {
   const [skus, setSkus] = useState<VendorSku[]>([])
+  const [totalCount, setTotalCount] = useState(0)
   const [outlets, setOutlets] = useState<VendorOutlet[]>([])
   const [selectedOutletId, setSelectedOutletId] = useState('')
   const [loading, setLoading] = useState(true)
+  const [exporting, setExporting] = useState(false)
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250)
+    return () => clearTimeout(timer)
+  }, [search])
 
   useEffect(() => {
     apiRequest<VendorOutlet[]>('/api/vendor/outlets')
@@ -63,13 +71,22 @@ export function VendorSkusPage() {
   useEffect(() => {
     let active = true
     setLoading(true)
-    const path = selectedOutletId ? `/api/vendor/skus?outletId=${selectedOutletId}` : '/api/vendor/skus'
-    apiRequest<VendorSku[]>(path)
-      .then((data) => {
-        if (active) setSkus(data)
+    const path = `/api/vendor/skus${buildQuery({
+      outletId: selectedOutletId || undefined,
+      search: debouncedSearch,
+      page,
+      pageSize,
+    })}`
+    apiRequest<PagedResult<VendorSku>>(path)
+      .then((res) => {
+        if (!active) return
+        setSkus(res.items)
+        setTotalCount(res.totalCount)
       })
       .catch(() => {
-        if (active) setSkus([])
+        if (!active) return
+        setSkus([])
+        setTotalCount(0)
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -77,23 +94,23 @@ export function VendorSkusPage() {
     return () => {
       active = false
     }
-  }, [selectedOutletId])
+  }, [selectedOutletId, debouncedSearch, page, pageSize])
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    if (!q) return skus
-    return skus.filter(
-      (s) =>
-        s.rmCode.toLowerCase().includes(q) ||
-        s.rmName.toLowerCase().includes(q) ||
-        String(s.rmId).includes(q),
-    )
-  }, [skus, search])
-
-  const paginatedSkus = useMemo(() => {
-    const start = (page - 1) * pageSize
-    return filtered.slice(start, start + pageSize)
-  }, [filtered, page, pageSize])
+  async function handleExportCsv() {
+    setExporting(true)
+    try {
+      const path = `/api/vendor/skus${buildQuery({
+        outletId: selectedOutletId || undefined,
+        search: debouncedSearch,
+        page: 1,
+        pageSize: 10000,
+      })}`
+      const res = await apiRequest<PagedResult<VendorSku>>(path)
+      exportSkusCsv(res.items)
+    } finally {
+      setExporting(false)
+    }
+  }
 
   return (
     <>
@@ -102,10 +119,15 @@ export function VendorSkusPage() {
           <h1>Supplied Items (SKUs)</h1>
           <p className="ag-muted">Approved items and outlet-specific pricing for your account.</p>
         </div>
-        {filtered.length > 0 && (
-          <button type="button" className="ag-btn ag-btn-primary" onClick={() => exportSkusCsv(filtered)}>
+        {totalCount > 0 && (
+          <button
+            type="button"
+            className="ag-btn ag-btn-primary"
+            disabled={exporting}
+            onClick={() => void handleExportCsv()}
+          >
             <Download size={16} />
-            <span>Export CSV</span>
+            <span>{exporting ? 'Exporting...' : 'Export CSV'}</span>
           </button>
         )}
       </div>
@@ -140,14 +162,14 @@ export function VendorSkusPage() {
               ))}
             </select>
             <span className="ag-muted" style={{ margin: 0 }}>
-              {filtered.length} SKU{filtered.length === 1 ? '' : 's'}
+              {totalCount} SKU{totalCount === 1 ? '' : 's'}
             </span>
           </div>
         </div>
 
         {loading ? (
           <p className="ag-muted">Loading mapped SKUs...</p>
-        ) : filtered.length === 0 ? (
+        ) : skus.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '2rem 1rem', color: 'var(--ag-muted)' }}>
             <Package size={28} />
             <p className="ag-muted">No SKUs mapped to your vendor account.</p>
@@ -168,7 +190,7 @@ export function VendorSkusPage() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedSkus.map((sku) => (
+                {skus.map((sku) => (
                   <tr key={sku.mappingId}>
                     <td>#{sku.rmId}</td>
                     <td><strong>{sku.rmCode}</strong></td>
@@ -200,7 +222,7 @@ export function VendorSkusPage() {
           <Pagination
             page={page}
             pageSize={pageSize}
-            totalItems={filtered.length}
+            totalItems={totalCount}
             onPageChange={setPage}
             onPageSizeChange={(size) => {
               setPageSize(size)

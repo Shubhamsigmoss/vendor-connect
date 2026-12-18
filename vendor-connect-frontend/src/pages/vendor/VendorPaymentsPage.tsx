@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CheckCircle2, Clock, History, IndianRupee, RefreshCw, Search, X } from 'lucide-react'
 import { Pagination } from '../../components/common/Pagination'
 import { StatusBadge } from '../../components/common/StatusBadge'
 import { usePortalData } from '../../contexts/PortalDataContext'
-import { apiRequest } from '../../services/api'
+import { apiRequest, buildQuery, type PagedResult } from '../../services/api'
+
+interface VendorPaymentsPagedApi extends PagedResult<VendorPaymentApi> {
+  summary: {
+    totalInvoiced: number
+    totalPaid: number
+    totalOutstanding: number
+  }
+}
 
 interface VendorPaymentTransactionApi {
   paymentId: number
@@ -43,13 +51,21 @@ interface VendorPaymentApi {
 export function VendorPaymentsPage() {
   const { notify } = usePortalData()
   const [payments, setPayments] = useState<VendorPaymentApi[]>([])
+  const [totalCount, setTotalCount] = useState(0)
+  const [summary, setSummary] = useState({ totalInvoiced: 0, totalPaid: 0, totalOutstanding: 0 })
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const [historyTarget, setHistoryTarget] = useState<VendorPaymentApi | null>(null)
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250)
+    return () => clearTimeout(timer)
+  }, [search])
 
   const tableWrapRef = useRef<HTMLDivElement | null>(null)
   const [isDraggingTable, setIsDraggingTable] = useState(false)
@@ -101,11 +117,25 @@ export function VendorPaymentsPage() {
 
   const loadPayments = useCallback(() => {
     setLoading(true)
-    apiRequest<VendorPaymentApi[]>('/api/vendor/payments')
-      .then(setPayments)
-      .catch(() => setPayments([]))
+    apiRequest<VendorPaymentsPagedApi>(
+      `/api/vendor/payments${buildQuery({
+        search: debouncedSearch,
+        status: statusFilter !== 'ALL' ? statusFilter : undefined,
+        page,
+        pageSize,
+      })}`,
+    )
+      .then((res) => {
+        setPayments(res.items)
+        setTotalCount(res.totalCount)
+        setSummary(res.summary)
+      })
+      .catch(() => {
+        setPayments([])
+        setTotalCount(0)
+      })
       .finally(() => setLoading(false))
-  }, [])
+  }, [debouncedSearch, statusFilter, page, pageSize])
 
   useEffect(() => {
     loadPayments()
@@ -130,29 +160,7 @@ export function VendorPaymentsPage() {
     }
   }
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return payments.filter((p) => {
-      const matchesSearch =
-        !q ||
-        p.voucherNo.toLowerCase().includes(q) ||
-        p.outletName.toLowerCase().includes(q) ||
-        (p.brandName ?? '').toLowerCase().includes(q) ||
-        (p.latestPaymentSource ?? '').toLowerCase().includes(q) ||
-        (p.latestReferenceNo ?? '').toLowerCase().includes(q)
-      const matchesStatus = statusFilter === 'ALL' || p.paymentStatus === statusFilter
-      return matchesSearch && matchesStatus
-    })
-  }, [payments, search, statusFilter])
-
-  const paginatedPayments = useMemo(() => {
-    const start = (page - 1) * pageSize
-    return filtered.slice(start, start + pageSize)
-  }, [filtered, page, pageSize])
-
-  const totalInvoiced = payments.reduce((s, p) => s + p.invoiceAmount, 0)
-  const totalPaid = payments.reduce((s, p) => s + p.paidAmount, 0)
-  const totalOutstanding = payments.reduce((s, p) => s + p.outstandingAmount, 0)
+  const { totalInvoiced, totalPaid, totalOutstanding } = summary
 
   return (
     <>
@@ -230,14 +238,14 @@ export function VendorPaymentsPage() {
               <option value="Pending">Pending</option>
             </select>
             <span className="ag-muted" style={{ margin: 0 }}>
-              {filtered.length} record{filtered.length === 1 ? '' : 's'}
+              {totalCount} record{totalCount === 1 ? '' : 's'}
             </span>
           </div>
         </div>
 
         {loading ? (
           <p className="ag-muted">Loading payments...</p>
-        ) : filtered.length === 0 ? (
+        ) : payments.length === 0 ? (
           <p className="ag-muted">No payment records found.</p>
         ) : (
           <>
@@ -267,7 +275,7 @@ export function VendorPaymentsPage() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedPayments.map((p) => (
+                {payments.map((p) => (
                   <tr key={p.purchaseVoucherId}>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       <Link
@@ -334,7 +342,7 @@ export function VendorPaymentsPage() {
           <Pagination
             page={page}
             pageSize={pageSize}
-            totalItems={filtered.length}
+            totalItems={totalCount}
             onPageChange={setPage}
             onPageSizeChange={(size) => {
               setPageSize(size)

@@ -20,6 +20,8 @@ interface VendorIndentSkuDto {
   requiredQty: number
   approvedRate: number | null
   taxPercent: number
+  uom?: string
+  pendingQty?: number
 }
 
 interface VendorIndentDto {
@@ -29,13 +31,16 @@ interface VendorIndentDto {
   indentDate: string | null
   remarks: string | null
   items: VendorIndentSkuDto[]
+  indentStatus?: string
 }
 
 interface InvoiceLineDraft {
   rmId: number
   rmCode: string
   rmName: string
+  uom: string
   requiredQty: number
+  pendingQty: number
   quantity: number
   approvedRate: number
   unitPrice: number
@@ -56,6 +61,7 @@ export function SubmitInvoicePage() {
   const [linkedPoNumber, setLinkedPoNumber] = useState<string>('')
   const [voucherNo, setVoucherNo] = useState('')
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10))
+  const [deliveryDate, setDeliveryDate] = useState(new Date().toISOString().slice(0, 10))
   const [remarks, setRemarks] = useState('')
   const [priceVarianceReason, setPriceVarianceReason] = useState('')
   const [lines, setLines] = useState<InvoiceLineDraft[]>([])
@@ -146,7 +152,9 @@ export function SubmitInvoicePage() {
                 rmId: it.rmId,
                 rmCode: extIt?.rmCode ?? `RM-${it.rmId}`,
                 rmName: it.rmName,
+                uom: 'Unit',
                 requiredQty: it.quantity,
+                pendingQty: it.quantity,
                 quantity: extIt ? extIt.quantity : it.quantity,
                 approvedRate: it.rate,
                 unitPrice: extIt ? extIt.unitPrice : it.rate,
@@ -167,7 +175,9 @@ export function SubmitInvoicePage() {
             rmId: it.rmId,
             rmCode: it.rmCode,
             rmName: it.rmName,
+            uom: 'Unit',
             requiredQty: it.quantity,
+            pendingQty: it.quantity,
             quantity: it.quantity,
             approvedRate: it.approvedRate,
             unitPrice: it.unitPrice,
@@ -232,9 +242,9 @@ export function SubmitInvoicePage() {
       items: { rmId: number; rmName: string; quantity: number; rate: number; taxPercent: number }[]
     }
 
-    apiRequest<PoPrefill[]>('/api/vendor/pos')
-      .then((list) => {
-        const found = list.find((p) => String(p.poId) === poParam)
+    apiRequest<{ items: PoPrefill[] }>('/api/vendor/pos?page=1&pageSize=100')
+      .then((res) => {
+        const found = res.items.find((p) => String(p.poId) === poParam)
         if (!found) return
         setLinkedPoId(String(found.poId))
         setLinkedPoNumber(found.poNumber)
@@ -247,7 +257,9 @@ export function SubmitInvoicePage() {
               rmId: it.rmId,
               rmCode: `RM-${it.rmId}`,
               rmName: it.rmName,
+              uom: 'Unit',
               requiredQty: it.quantity,
+              pendingQty: it.quantity,
               quantity: it.quantity,
               approvedRate: it.rate,
               unitPrice: it.rate,
@@ -277,8 +289,9 @@ export function SubmitInvoicePage() {
       setIndents([])
       return
     }
-    apiRequest<VendorIndentDto[]>(`/api/vendor/indents?outletId=${selectedOutletId}`)
-      .then((list) => {
+    apiRequest<{ items: VendorIndentDto[] }>(`/api/vendor/indents?outletId=${selectedOutletId}&page=1&pageSize=100`)
+      .then((res) => {
+        const list = res.items
         setIndents(list)
         if (selectedIndentId) {
           const found = list.find((i) => String(i.indentId) === selectedIndentId)
@@ -288,8 +301,10 @@ export function SubmitInvoicePage() {
                 rmId: sku.rmId,
                 rmCode: sku.rmCode,
                 rmName: sku.rmName,
+                uom: sku.uom ?? 'Unit',
                 requiredQty: sku.requiredQty,
-                quantity: sku.requiredQty,
+                pendingQty: sku.pendingQty ?? sku.requiredQty,
+                quantity: sku.pendingQty ?? sku.requiredQty,
                 approvedRate: sku.approvedRate ?? 0,
                 unitPrice: sku.approvedRate ?? 0,
                 taxPercent: sku.taxPercent,
@@ -315,8 +330,10 @@ export function SubmitInvoicePage() {
         rmId: sku.rmId,
         rmCode: sku.rmCode,
         rmName: sku.rmName,
+        uom: sku.uom ?? 'Unit',
         requiredQty: sku.requiredQty,
-        quantity: sku.requiredQty,
+        pendingQty: sku.pendingQty ?? sku.requiredQty,
+        quantity: sku.pendingQty ?? sku.requiredQty,
         approvedRate: sku.approvedRate ?? 0,
         unitPrice: sku.approvedRate ?? 0,
         taxPercent: sku.taxPercent,
@@ -338,8 +355,10 @@ export function SubmitInvoicePage() {
         rmId: next.rmId,
         rmCode: next.rmCode,
         rmName: next.rmName,
+        uom: next.uom ?? 'Unit',
         requiredQty: next.requiredQty,
-        quantity: next.requiredQty,
+        pendingQty: next.pendingQty ?? next.requiredQty,
+        quantity: next.pendingQty ?? next.requiredQty,
         approvedRate: next.approvedRate ?? 0,
         unitPrice: next.approvedRate ?? 0,
         taxPercent: next.taxPercent,
@@ -403,6 +422,16 @@ export function SubmitInvoicePage() {
       )
       return
     }
+    if (activeIndent) {
+      const overLine = lines.find((l) => l.quantity > l.pendingQty)
+      if (overLine) {
+        notify(
+          `Entered quantity (${overLine.quantity}) for ${overLine.rmName} exceeds pending indent quantity (${overLine.pendingQty}).`,
+          'error',
+        )
+        return
+      }
+    }
     if (hasPriceIncrease && !priceVarianceReason.trim()) {
       notify('Please select a reason for the price increase.', 'error')
       return
@@ -415,6 +444,7 @@ export function SubmitInvoicePage() {
         body: JSON.stringify({
           voucherNo: voucherNo.trim(),
           invoiceDate,
+          deliveryDate,
           outletId: Number(selectedOutletId),
           poId: linkedPoId ? Number(linkedPoId) : selectedIndentId ? Number(selectedIndentId) : null,
           remarks: remarks.trim() || null,
@@ -521,6 +551,14 @@ export function SubmitInvoicePage() {
               />
             </div>
             <div className="ag-field">
+              <label>Delivery Date</label>
+              <input
+                type="date"
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+              />
+            </div>
+            <div className="ag-field">
               <label>Remarks</label>
               <input
                 type="text"
@@ -546,21 +584,50 @@ export function SubmitInvoicePage() {
             </button>
           </div>
 
+          {activeIndent && (
+            <div
+              style={{
+                marginBottom: '0.85rem',
+                padding: '0.65rem 0.9rem',
+                borderRadius: 8,
+                background: activeIndent.indentStatus === 'Completed' ? '#fffbeb' : '#f8fafc',
+                border: `1px solid ${activeIndent.indentStatus === 'Completed' ? '#fde68a' : 'var(--ag-border)'}`,
+                display: 'flex',
+                gap: '1.25rem',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                fontSize: '0.86rem',
+              }}
+            >
+              <span><strong>Indent #:</strong> {activeIndent.indentId}</span>
+              <span><strong>Outlet:</strong> {activeIndent.outletName}</span>
+              <span><strong>Indent Date:</strong> {activeIndent.indentDate ? activeIndent.indentDate.slice(0, 10) : '—'}</span>
+              <span><strong>Indent Status:</strong> {activeIndent.indentStatus ?? 'Open'}</span>
+              {activeIndent.indentStatus === 'Completed' && (
+                <span style={{ color: '#92400e', fontWeight: 600 }}>
+                  All indented quantity is already supplied (Pending Qty: 0).
+                </span>
+              )}
+            </div>
+          )}
+
           {lines.length === 0 ? (
             <p className="ag-muted">Select an authorised outlet and indent above to load SKU line items.</p>
           ) : (
             <div className="ag-table-wrap">
-              <table className="ag-table">
+              <table className="ag-table" style={{ fontSize: '0.85rem' }}>
                 <thead>
                   <tr>
-                    <th>SKU Code</th>
-                    <th>SKU Name</th>
-                    <th>Indent Qty</th>
-                    <th>Supplied Qty</th>
-                    <th>Approved Rate</th>
-                    <th>Supplied Rate (₹)</th>
-                    <th>Tax %</th>
-                    <th>Total</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>SKU Code</th>
+                    <th style={{ minWidth: 165 }}>SKU Name</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>UOM</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>Indent Qty</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>Pending Qty</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>Supplied Qty</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>Approved Rate</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>Supplied Rate (₹)</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>Tax %</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>Total</th>
                     <th></th>
                   </tr>
                 </thead>
@@ -572,12 +639,14 @@ export function SubmitInvoicePage() {
                     const hasIncrease = priceDiff > 0.001
                     return (
                       <tr key={l.rmId}>
-                        <td>{l.rmCode}</td>
-                        <td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{l.rmCode}</td>
+                        <td style={{ minWidth: 165 }}>
                           <strong>{l.rmName}</strong>
                         </td>
-                        <td>{l.requiredQty}</td>
-                        <td style={{ width: 110 }}>
+                        <td style={{ whiteSpace: 'nowrap' }}>{l.uom}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{l.requiredQty}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{l.pendingQty}</td>
+                        <td style={{ width: 88 }}>
                           <input
                             type="number"
                             min={0.01}
@@ -589,12 +658,12 @@ export function SubmitInvoicePage() {
                                 prev.map((x) => (x.rmId === l.rmId ? { ...x, quantity: qty } : x)),
                               )
                             }}
-                            style={{ width: 90, padding: '0.35rem 0.5rem', borderRadius: 6, border: '1px solid var(--ag-border)' }}
+                            style={{ width: 72, padding: '0.35rem 0.45rem', borderRadius: 6, border: '1px solid var(--ag-border)' }}
                           />
                         </td>
-                        <td>₹ {l.approvedRate}</td>
-                        <td style={{ width: 170 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <td style={{ whiteSpace: 'nowrap' }}>₹ {l.approvedRate}</td>
+                        <td style={{ width: 120 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                             <input
                               type="number"
                               min={0}
@@ -606,12 +675,12 @@ export function SubmitInvoicePage() {
                                   prev.map((x) => (x.rmId === l.rmId ? { ...x, unitPrice: rate } : x)),
                                 )
                               }}
-                              style={{ width: 90, padding: '0.35rem 0.5rem', borderRadius: 6, border: '1px solid var(--ag-border)' }}
+                              style={{ width: 72, padding: '0.35rem 0.45rem', borderRadius: 6, border: '1px solid var(--ag-border)' }}
                             />
                             {hasIncrease && (
                               <span
                                 className="ag-badge"
-                                style={{ background: '#fef3c7', color: '#92400e', borderColor: '#fde68a' }}
+                                style={{ background: '#fef3c7', color: '#92400e', borderColor: '#fde68a', whiteSpace: 'nowrap' }}
                                 title={`Increased from ₹${l.approvedRate}`}
                               >
                                 +₹{priceDiff.toFixed(2)}
@@ -619,8 +688,8 @@ export function SubmitInvoicePage() {
                             )}
                           </div>
                         </td>
-                        <td>{l.taxPercent}%</td>
-                        <td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{l.taxPercent}%</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
                           <strong>₹ {total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</strong>
                         </td>
                         <td>
@@ -816,6 +885,9 @@ export function SubmitInvoicePage() {
                 Cancel
               </button>
             </div>
+          </div>
+          <div className="ag-muted" style={{ marginTop: '0.65rem', fontSize: '0.82rem' }}>
+            Note: A successful submission means the invoice has been received by the platform, not that the goods or payment have been approved.
           </div>
         </section>
       </form>
