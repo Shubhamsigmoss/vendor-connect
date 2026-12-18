@@ -541,7 +541,7 @@ public sealed class VendorPortalService(IConfiguration configuration)
         await conn.OpenAsync(ct);
 
         const string sql = """
-            SELECT TOP 200
+            SELECT
                 pv.Purchase_Voucher_ID,
                 ISNULL(pv.Voucher_No, CONCAT('PV-', pv.Purchase_Voucher_ID)) AS Voucher_No,
                 pv.Purchase_Date,
@@ -1001,6 +1001,13 @@ public sealed class VendorPortalService(IConfiguration configuration)
         if (string.IsNullOrWhiteSpace(req.VoucherNo) || req.Items is null || req.Items.Count == 0)
             return (false, "Invoice number and at least one item are required.", null);
 
+        var serverToday = DateTime.Today;
+        if (!string.IsNullOrWhiteSpace(req.InvoiceDate))
+        {
+            if (!DateTime.TryParse(req.InvoiceDate.Trim(), out var parsedInvoiceDate) || parsedInvoiceDate.Date != serverToday)
+                return (false, $"Invoice date must be today's date ({serverToday:dd-MM-yyyy}).", null);
+        }
+
         await using var conn = new SqlConnection(ConnectionString);
         await conn.OpenAsync(ct);
 
@@ -1010,7 +1017,7 @@ public sealed class VendorPortalService(IConfiguration configuration)
             vCmd.Parameters.AddWithValue("@VendorId", vendorId);
             var statusObj = await vCmd.ExecuteScalarAsync(ct);
             if (statusObj is null || statusObj == DBNull.Value)
-                return (false, "Vendor record not found in dbo.K_Vendors.", null);
+                return (false, "Vendor profile not found.", null);
             var status = statusObj.ToString() ?? "";
             if (!status.Equals("Active", StringComparison.OrdinalIgnoreCase))
                 return (false, $"Vendor account status is '{status}', must be Active.", null);
@@ -1373,7 +1380,7 @@ public sealed class VendorPortalService(IConfiguration configuration)
         var txByVoucher = await LoadTransactionsByVendorAsync(conn, vendorId, null, ct);
 
         const string sql = """
-            SELECT TOP 200
+            SELECT
                 pv.Purchase_Voucher_ID,
                 ISNULL(pv.Voucher_No, CONCAT('PV-', pv.Purchase_Voucher_ID)) AS Voucher_No,
                 ISNULL(o.Outlet_Name, CASE WHEN pv.Outlet_ID IS NULL THEN '-' ELSE CONCAT('Outlet #', pv.Outlet_ID) END) AS Outlet_Name,
@@ -1651,7 +1658,7 @@ public sealed class VendorPortalService(IConfiguration configuration)
         CancellationToken ct)
     {
         if (req.PurchaseVoucherId <= 0)
-            return (false, "PurchaseVoucherId is required.", null);
+            return (false, "Invoice reference is required.", null);
         if (req.PaidAmount <= 0m)
             return (false, "Paid amount must be greater than zero.", null);
         if (string.IsNullOrWhiteSpace(req.PaymentSource))
@@ -1949,7 +1956,7 @@ public sealed class VendorPortalService(IConfiguration configuration)
         await conn.OpenAsync(ct);
 
         const string sql = """
-            SELECT TOP 100
+            SELECT
                 po.PO_ID,
                 ISNULL(po.PO_Number, CONCAT('PO-', po.PO_ID)) AS PO_Number,
                 po.PO_Date,
@@ -2449,10 +2456,10 @@ public sealed class VendorPortalService(IConfiguration configuration)
 
         var returnedSuppliesCount = invoices.Count(i => i.Status == "Returned to Vendor");
         var pendingVerificationCount = invoices.Count(i => i.Status == "Pending Verification");
-        var approvedInvoicesCount = invoices.Count(i => i.Status == "Verified");
+        var approvedInvoicesCount = invoices.Count(i => i.Status == "Approved");
         var paymentByVoucher = payments.ToDictionary(p => p.PurchaseVoucherId, p => p);
         var pendingAccountsCount = invoices.Count(i =>
-            i.Status == "Verified" &&
+            i.Status == "Approved" &&
             (!paymentByVoucher.TryGetValue(i.PurchaseVoucherId, out var pay) || pay.OutstandingAmount > 0m));
         var paymentsCompletedCount = payments.Count(p => p.PaymentStatus == "Paid");
 
@@ -2491,5 +2498,118 @@ public sealed class VendorPortalService(IConfiguration configuration)
             recentSupplies = invoices.Take(6).ToList(),
             topSkus = skus.Take(8).ToList()
         };
+    }
+
+    public async Task LogAuditAsync(
+        int? vendorId,
+        int? userId,
+        string? actorEmail,
+        string action,
+        string? entityType,
+        string? entityId,
+        object? details,
+        string? ipAddress,
+        string? userAgent,
+        string status = "Success",
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var detailsJson = details is null
+                ? null
+                : System.Text.Json.JsonSerializer.Serialize(details);
+
+            await using var conn = new SqlConnection(ConnectionString);
+            await conn.OpenAsync(ct);
+
+            const string sql = """
+                INSERT INTO dbo.VC_Vendor_AuditLogs
+                (VendorId, UserId, ActorEmail, Action, EntityType, EntityId, DetailsJson, IpAddress, UserAgent, Status, CreatedAtUtc)
+                VALUES
+                (@VendorId, @UserId, @ActorEmail, @Action, @EntityType, @EntityId, @DetailsJson, @IpAddress, @UserAgent, @Status, SYSUTCDATETIME());
+                """;
+
+            await using var cmd = new SqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@VendorId", (object?)vendorId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@UserId", (object?)userId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@ActorEmail", (object?)actorEmail ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@Action", action);
+            cmd.Parameters.AddWithValue("@EntityType", (object?)entityType ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@EntityId", (object?)entityId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@DetailsJson", (object?)detailsJson ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@IpAddress", (object?)ipAddress ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@UserAgent", userAgent is { Length: > 500 } ? userAgent[..500] : (object?)userAgent ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@Status", status);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        catch
+        {
+            // Audit logging should never break primary user actions.
+        }
+    }
+
+    public async Task<PagedResult<VendorAuditLogDto>> GetAuditLogsPagedAsync(
+        int vendorId,
+        string? action,
+        int page,
+        int pageSize,
+        CancellationToken ct)
+    {
+        var (p, ps, offset) = NormalizePaging(page, pageSize);
+        var normalizedAction = string.IsNullOrWhiteSpace(action) ? null : action.Trim();
+
+        await using var conn = new SqlConnection(ConnectionString);
+        await conn.OpenAsync(ct);
+
+        const string whereClause = """
+            WHERE VendorId = @VendorId
+              AND (@Action IS NULL OR Action = @Action)
+            """;
+
+        var countSql = $"SELECT COUNT(*) FROM dbo.VC_Vendor_AuditLogs {whereClause};";
+        int totalCount;
+        await using (var countCmd = new SqlCommand(countSql, conn))
+        {
+            countCmd.Parameters.AddWithValue("@VendorId", vendorId);
+            countCmd.Parameters.AddWithValue("@Action", (object?)normalizedAction ?? DBNull.Value);
+            totalCount = Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct));
+        }
+
+        if (totalCount == 0)
+            return BuildPagedResult(Array.Empty<VendorAuditLogDto>(), 0, p, ps);
+
+        var sql = $"""
+            SELECT AuditLogId, VendorId, UserId, ActorEmail, Action, EntityType, EntityId, DetailsJson, IpAddress, Status, CreatedAtUtc
+            FROM dbo.VC_Vendor_AuditLogs
+            {whereClause}
+            ORDER BY AuditLogId DESC
+            OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+            """;
+
+        await using var cmd = new SqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("@VendorId", vendorId);
+        cmd.Parameters.AddWithValue("@Action", (object?)normalizedAction ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Offset", offset);
+        cmd.Parameters.AddWithValue("@PageSize", ps);
+
+        var list = new List<VendorAuditLogDto>();
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add(new VendorAuditLogDto(
+                r.GetInt64(0),
+                r.IsDBNull(1) ? null : r.GetInt32(1),
+                r.IsDBNull(2) ? null : r.GetInt32(2),
+                r.IsDBNull(3) ? null : r.GetString(3),
+                r.GetString(4),
+                r.IsDBNull(5) ? null : r.GetString(5),
+                r.IsDBNull(6) ? null : r.GetString(6),
+                r.IsDBNull(7) ? null : r.GetString(7),
+                r.IsDBNull(8) ? null : r.GetString(8),
+                r.GetString(9),
+                r.GetDateTime(10)));
+        }
+
+        return BuildPagedResult(list, totalCount, p, ps);
     }
 }

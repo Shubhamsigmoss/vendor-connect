@@ -206,3 +206,16 @@ public sealed record VendorPaymentsPagedDto(
     int PageSize,
     int TotalPages,
     VendorPaymentSummaryDto Summary);
+
+public sealed record VendorAuditLogDto(
+    long AuditLogId,
+    int? VendorId,
+    int? UserId,
+    string? ActorEmail,
+    string Action,
+    string? EntityType,
+    string? EntityId,
+    string? DetailsJson,
+    string? IpAddress,
+    string Status,
+    DateTime CreatedAtUtc);

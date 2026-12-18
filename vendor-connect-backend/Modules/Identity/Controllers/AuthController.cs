@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using VendorConnect.Api.Data;
 using VendorConnect.Api.Modules.Identity.Contracts;
 using VendorConnect.Api.Modules.Identity.Services;
+using VendorConnect.Api.Modules.VendorPortal;
 
 namespace VendorConnect.Api.Modules.Identity.Controllers;
 
@@ -13,7 +14,8 @@ namespace VendorConnect.Api.Modules.Identity.Controllers;
 [Route("api/auth")]
 public sealed class AuthController(
     VendorConnectDbContext db,
-    AuthSessionService sessionService) : ControllerBase
+    AuthSessionService sessionService,
+    VendorPortalService vendorService) : ControllerBase
 {
     [HttpPost("login")]
     [AllowAnonymous]
@@ -33,11 +35,35 @@ public sealed class AuthController(
 
         if (user is null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
         {
+            await vendorService.LogAuditAsync(
+                user?.VendorId,
+                user?.Id,
+                normalizedInput,
+                "Login",
+                "AuthSession",
+                null,
+                new { reason = "Invalid credentials" },
+                HttpContext.Connection.RemoteIpAddress?.ToString(),
+                Request.Headers.UserAgent.ToString(),
+                "Failed",
+                cancellationToken);
             return Unauthorized(new { message = "Invalid User Name or Password." });
         }
 
         if (!user.IsActive)
         {
+            await vendorService.LogAuditAsync(
+                user.VendorId,
+                user.Id,
+                user.Email,
+                "Login",
+                "AuthSession",
+                null,
+                new { reason = "Account deactivated" },
+                HttpContext.Connection.RemoteIpAddress?.ToString(),
+                Request.Headers.UserAgent.ToString(),
+                "Failed",
+                cancellationToken);
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "Account is deactivated." });
         }
 
@@ -48,6 +74,19 @@ public sealed class AuthController(
         var issued = await sessionService.CreateSessionAsync(user, roles, cancellationToken);
         Response.Headers.CacheControl = "no-store";
         AuthRefreshCookie.Set(Request, Response, issued.RefreshToken, issued.RefreshTokenExpiresAtUtc);
+
+        await vendorService.LogAuditAsync(
+            user.VendorId,
+            user.Id,
+            user.Email,
+            "Login",
+            "AuthSession",
+            null,
+            new { user.FullName, user.VendorName },
+            HttpContext.Connection.RemoteIpAddress?.ToString(),
+            Request.Headers.UserAgent.ToString(),
+            "Success",
+            cancellationToken);
 
         return Ok(issued.Response);
     }
@@ -94,6 +133,22 @@ public sealed class AuthController(
         }
 
         AuthRefreshCookie.Clear(Request, Response);
+        if (int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var logoutUserId))
+        {
+            var logoutVendorId = int.TryParse(User.FindFirstValue("vendor_id"), out var vid) ? vid : (int?)null;
+            await vendorService.LogAuditAsync(
+                logoutVendorId,
+                logoutUserId,
+                User.FindFirstValue(ClaimTypes.Email),
+                "Logout",
+                "AuthSession",
+                null,
+                new { revoked },
+                HttpContext.Connection.RemoteIpAddress?.ToString(),
+                Request.Headers.UserAgent.ToString(),
+                "Success",
+                cancellationToken);
+        }
         return Ok(new { revoked });
     }
 

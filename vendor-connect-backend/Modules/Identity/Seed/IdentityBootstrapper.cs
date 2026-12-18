@@ -49,18 +49,6 @@ public static class IdentityBootstrapper
                 CREATE INDEX IX_VC_AuthSessions_ExpiresAtUtc ON dbo.VC_AuthSessions(ExpiresAtUtc);
             END;
 
-            IF OBJECT_ID(N'dbo.VC_User_Roles', N'U') IS NOT NULL
-                DROP TABLE dbo.VC_User_Roles;
-
-            IF OBJECT_ID(N'dbo.VC_Roles', N'U') IS NOT NULL
-                DROP TABLE dbo.VC_Roles;
-
-            IF OBJECT_ID(N'dbo.VC_Audit_Logs', N'U') IS NOT NULL
-                DROP TABLE dbo.VC_Audit_Logs;
-
-            IF OBJECT_ID(N'dbo.VC_Role_UiControls', N'U') IS NOT NULL
-                DROP TABLE dbo.VC_Role_UiControls;
-
             IF OBJECT_ID(N'dbo.VC_Vendor_Payments', N'U') IS NULL
             BEGIN
                 CREATE TABLE dbo.VC_Vendor_Payments (
@@ -102,13 +90,6 @@ public static class IdentityBootstrapper
                 ALTER TABLE dbo.VC_Vendor_Payments ADD SourceSystem NVARCHAR(50) NOT NULL DEFAULT N'Portal';
             IF COL_LENGTH(N'dbo.VC_Vendor_Payments', N'CustomDataJson') IS NULL
                 ALTER TABLE dbo.VC_Vendor_Payments ADD CustomDataJson NVARCHAR(MAX) NULL;
-
-            -- Drop portal supply/invoice tables; Supply uses ERP tables (dbo.K_Purchase_Vouchers / dbo.K_Purchases) directly.
-            IF OBJECT_ID(N'dbo.VC_Vendor_Invoice_Items', N'U') IS NOT NULL
-                DROP TABLE dbo.VC_Vendor_Invoice_Items;
-
-            IF OBJECT_ID(N'dbo.VC_Vendor_Invoices', N'U') IS NOT NULL
-                DROP TABLE dbo.VC_Vendor_Invoices;
 
             -- Keep dbo.K_Purchase_Vouchers trigger-free; payment sync runs via API/backfill instead of DB trigger.
             IF OBJECT_ID(N'dbo.TR_K_Purchase_Vouchers_SyncVendorPayments', N'TR') IS NOT NULL
@@ -175,6 +156,26 @@ public static class IdentityBootstrapper
             DELETE FROM dbo.VC_Users
             WHERE Email = N'superadmin@agave.local'
                OR FullName = N'Agave Super Admin';
+
+            IF OBJECT_ID(N'dbo.VC_Vendor_AuditLogs', N'U') IS NULL
+            BEGIN
+                CREATE TABLE dbo.VC_Vendor_AuditLogs (
+                    AuditLogId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                    VendorId INT NULL,
+                    UserId INT NULL,
+                    ActorEmail NVARCHAR(256) NULL,
+                    Action NVARCHAR(100) NOT NULL,
+                    EntityType NVARCHAR(100) NULL,
+                    EntityId NVARCHAR(100) NULL,
+                    DetailsJson NVARCHAR(MAX) NULL,
+                    IpAddress NVARCHAR(64) NULL,
+                    UserAgent NVARCHAR(500) NULL,
+                    Status NVARCHAR(30) NOT NULL DEFAULT N'Success',
+                    CreatedAtUtc DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+                );
+                CREATE INDEX IX_VC_Vendor_AuditLogs_Vendor_Date ON dbo.VC_Vendor_AuditLogs(VendorId, CreatedAtUtc DESC);
+                CREATE INDEX IX_VC_Vendor_AuditLogs_Action_Date ON dbo.VC_Vendor_AuditLogs(Action, CreatedAtUtc DESC);
+            END;
             """;
 
         try

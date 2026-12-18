@@ -125,10 +125,22 @@ public sealed class VendorPortalController(
     {
         var vendorId = GetVendorId();
         if (!vendorId.HasValue)
-            return BadRequest(new { message = "Your account is not linked to a Vendor_ID in dbo.K_Vendors." });
+            return BadRequest(new { message = "Your account is not linked to a vendor profile." });
 
         var actorEmail = User.FindFirstValue(ClaimTypes.Email) ?? "vendor";
         var (success, error, id) = await vendorService.CreateInvoiceAsync(vendorId.Value, actorEmail, request, ct);
+        await vendorService.LogAuditAsync(
+            vendorId.Value,
+            GetUserId(),
+            actorEmail,
+            "SubmitInvoice",
+            "PurchaseVoucher",
+            id?.ToString(),
+            new { request.VoucherNo, request.OutletId, request.PoId, itemCount = request.Items?.Count ?? 0, error },
+            HttpContext.Connection.RemoteIpAddress?.ToString(),
+            Request.Headers.UserAgent.ToString(),
+            success ? "Success" : "Failed",
+            ct);
         if (!success)
             return BadRequest(new { message = error });
 
@@ -166,11 +178,24 @@ public sealed class VendorPortalController(
     {
         var vendorId = GetVendorId();
         if (!vendorId.HasValue)
-            return BadRequest(new { message = "Your account is not linked to a Vendor_ID." });
+            return BadRequest(new { message = "Your account is not linked to a vendor profile." });
 
         var actorEmail = User.FindFirstValue(ClaimTypes.Email) ?? "vendor";
         var (success, error, url) = await vendorService.AttachInvoiceDocumentAsync(
             vendorId.Value, id, actorEmail, file, env.ContentRootPath, ct);
+
+        await vendorService.LogAuditAsync(
+            vendorId.Value,
+            GetUserId(),
+            actorEmail,
+            "UploadInvoiceDocument",
+            "PurchaseVoucher",
+            id.ToString(),
+            new { fileName = file?.FileName, sizeBytes = file?.Length, url, error },
+            HttpContext.Connection.RemoteIpAddress?.ToString(),
+            Request.Headers.UserAgent.ToString(),
+            success ? "Success" : "Failed",
+            ct);
 
         return success ? Ok(new { fileUrl = url }) : BadRequest(new { message = error });
     }
@@ -214,7 +239,7 @@ public sealed class VendorPortalController(
     {
         var vendorId = GetVendorId();
         if (!vendorId.HasValue)
-            return BadRequest(new { message = "Your account is not linked to a Vendor_ID." });
+            return BadRequest(new { message = "Your account is not linked to a vendor profile." });
 
         var (success, error, rawText, lines) = await ocrService.ExtractTextAsync(file, ct);
         if (!success)
@@ -233,9 +258,21 @@ public sealed class VendorPortalController(
     {
         var vendorId = GetVendorId();
         if (!vendorId.HasValue)
-            return BadRequest(new { message = "Your account is not linked to a Vendor_ID." });
+            return BadRequest(new { message = "Your account is not linked to a vendor profile." });
 
         var result = await vendorService.SyncFromErpAsync(vendorId.Value, ct);
+        await vendorService.LogAuditAsync(
+            vendorId.Value,
+            GetUserId(),
+            User.FindFirstValue(ClaimTypes.Email),
+            "SyncPayments",
+            "VendorPayment",
+            null,
+            new { result.SyncedPayments },
+            HttpContext.Connection.RemoteIpAddress?.ToString(),
+            Request.Headers.UserAgent.ToString(),
+            "Success",
+            ct);
         return Ok(result);
     }
 
@@ -341,6 +378,22 @@ public sealed class VendorPortalController(
         return Ok(await vendorService.GetDashboardOverviewAsync(vendorId.Value, vendorName, outletId, fromDate, toDate, ct));
     }
 
+    [HttpGet("audit-logs")]
+    public async Task<IActionResult> GetAuditLogs(
+        [FromQuery] string? action,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        var vendorId = GetVendorId();
+        if (!vendorId.HasValue)
+            return Ok(new PagedResult<VendorAuditLogDto>(Array.Empty<VendorAuditLogDto>(), 0, page, pageSize, 1));
+        return Ok(await vendorService.GetAuditLogsPagedAsync(vendorId.Value, action, page, pageSize, ct));
+    }
+
     private int? GetVendorId() =>
         int.TryParse(User.FindFirstValue("vendor_id"), out var vid) ? vid : null;
+
+    private int? GetUserId() =>
+        int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null;
 }

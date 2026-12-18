@@ -10,7 +10,7 @@ public static class AuthRefreshCookie
         {
             HttpOnly = true,
             Secure = request.IsHttps,
-            SameSite = SameSiteMode.Strict,
+            SameSite = request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
             Path = "/api/auth",
             Expires = expiresAtUtc
         });
@@ -22,7 +22,7 @@ public static class AuthRefreshCookie
         {
             HttpOnly = true,
             Secure = request.IsHttps,
-            SameSite = SameSiteMode.Strict,
+            SameSite = request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
             Path = "/api/auth"
         });
     }

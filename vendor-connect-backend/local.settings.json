@@ -1,0 +1,11 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
+    "ConnectionStrings__AgaveDb": "Server=tcp:YOUR_SERVER.database.windows.net,1433;Database=AGAVEWEBCLOUD;User Id=sa;Password=sasa;Encrypt=True;TrustServerCertificate=False;",
+    "Jwt__Key": "AgaveVendorConnect-Dev-Only-Signing-Key-Change-In-Production-2026!",
+    "Jwt__Issuer": "AgaveVendorConnect",
+    "Jwt__Audience": "AgaveVendorConnectPortal"
+  }
+}
